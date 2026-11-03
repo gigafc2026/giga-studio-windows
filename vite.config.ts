@@ -16,8 +16,14 @@ function fallbackVersions(installed: string): string[] {
   return ['1.7.0', '1.5.8', '1.4.1'];
 }
 
-type Chunk = { name: string; offsets: number[] };
+/**
+ * 1.5+ names chunks `name`, while 1.4.x uses `hash` for the very same thing.
+ * Both are the 64-hex blob filename, so read whichever is present.
+ */
+type Chunk = { name?: string; hash?: string; offsets: number[] };
 type Manifest = Record<string, { chunks: Chunk[] }>;
+
+const chunkFile = (chunk: Chunk): string | undefined => chunk.name ?? chunk.hash;
 
 /** `null` means "this URL does not exist"; a thrown error means "network trouble". */
 async function fetchOnce(url: string): Promise<Uint8Array | null> {
@@ -143,7 +149,8 @@ async function bundleAiAssets(): Promise<void> {
       // use exactly that: any other reading rejects blobs that are correct.
       const [start, end] = chunk.offsets ?? [];
       const size = typeof start === 'number' && typeof end === 'number' ? end - start : undefined;
-      if (chunk.name && typeof size === 'number') sizes.set(chunk.name, size);
+      const file = chunkFile(chunk);
+      if (file && typeof size === 'number') sizes.set(file, size);
     }
   }
 
