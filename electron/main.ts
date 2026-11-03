@@ -77,8 +77,11 @@ async function writeWindowState(window: BrowserWindow): Promise<void> {
 /* AI assets                                                           */
 /* ------------------------------------------------------------------ */
 
-/** Versions known to publish a data package, used when the build bundled none. */
-const AI_VERSIONS = ['1.7.0', '1.6.0'];
+/**
+ * Versions known to publish a data package, used when the build bundled none.
+ * 1.5.8 and 1.4.1 are here because older installs ask for `small`/`medium`.
+ */
+const AI_VERSIONS = ['1.7.0', '1.5.8', '1.4.1'];
 
 /** Base URLs to try for AI assets, best first: the one the build recorded, then known versions. */
 async function aiBases(): Promise<string[]> {
