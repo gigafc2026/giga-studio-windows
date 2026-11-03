@@ -1,0 +1,47 @@
+{
+  "name": "giga-studio-windows",
+  "private": true,
+  "version": "1.3.0",
+  "type": "module",
+  "description": "Giga Studio for Windows — editor foto, video & audio dengan AI lokal (Electron).",
+  "main": "electron-dist/main.js",
+  "scripts": {
+    "sync": "node scripts/sync-renderer.mjs",
+    "predev": "node scripts/sync-renderer.mjs",
+    "dev": "vite",
+    "prebuild": "node scripts/sync-renderer.mjs",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit",
+    "preview": "vite preview",
+    "electron:compile": "tsc -p tsconfig.electron.json",
+    "electron:dev": "node scripts/sync-renderer.mjs && npm run electron:compile && concurrently -k \"vite\" \"wait-on tcp:127.0.0.1:5173 && cross-env GIGA_DEV_URL=http://127.0.0.1:5173 electron .\"",
+    "electron:start": "node scripts/sync-renderer.mjs && npm run build && npm run electron:compile && electron .",
+    "dist": "node scripts/sync-renderer.mjs && npm run build && npm run electron:compile && electron-builder --win",
+    "dist:dir": "node scripts/sync-renderer.mjs && npm run build && npm run electron:compile && electron-builder --win --dir"
+  },
+  "dependencies": {
+    "@capacitor/core": "^8.6.0",
+    "@capacitor/filesystem": "^8.1.5",
+    "@capacitor/share": "^8.0.3",
+    "@imgly/background-removal": "1.7.0",
+    "mp4-muxer": "5.2.2",
+    "onnxruntime-web": "^1.21.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.0",
+    "@types/node": "^22.10.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^9.1.0",
+    "cross-env": "^7.0.3",
+    "electron": "^33.2.0",
+    "electron-builder": "^26.0.12",
+    "tailwindcss": "^4.1.0",
+    "typescript": "^5.7.0",
+    "vite": "^7.0.0",
+    "wait-on": "^8.0.1"
+  }
+}

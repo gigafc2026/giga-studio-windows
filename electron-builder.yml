@@ -1,0 +1,50 @@
+appId: com.gigastudio.windows
+productName: Giga Studio
+copyright: Giga Studio
+
+directories:
+  output: release
+  buildResources: build
+
+files:
+  - dist/**/*
+  - electron-dist/**/*
+  - electron/preload.cjs
+  - package.json
+
+asar: true
+compression: normal
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: giga-studio-${version}-setup.${ext}
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowElevation: true
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Giga Studio
+  uninstallDisplayName: Giga Studio ${version}
+  deleteAppDataOnUninstall: false
+
+fileAssociations:
+  - name: Giga Studio Media
+    role: Editor
+    ext:
+      - jpg
+      - jpeg
+      - png
+      - webp
+      - mp4
+      - webm
+      - mov
+      - mp3
+      - wav
+
+publish: null
