@@ -1,15 +1,23 @@
-import { copyFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
 const AI_CDN = 'https://staticimgly.com/@imgly/background-removal-data';
+
 /**
- * The data package is not published for every library patch release. Fall back
- * to a version that uses the *same model naming scheme*: 1.4.x only accepts
- * `small`/`medium`, 1.5+ only accepts `isnet_*`, and mixing the two makes the
- * library report "model not found".
+ * Thrown for problems that make the packaged app unusable (a library/asset
+ * mismatch, or a manifest shipped without its blobs). Those must stop the build;
+ * assets that simply cannot be reached only produce a warning.
+ */
+class BuildBlocked extends Error {}
+
+/**
+ * The data package is not published for every library patch release (1.1.5 has
+ * none at all). Fall back to a version that uses the *same model naming scheme*:
+ * 1.4.x only accepts `small`/`medium`, 1.5+ only accepts `isnet_*`, and mixing
+ * the two makes the library report "model not found".
  */
 function fallbackVersions(installed: string): string[] {
   if (/^1\.[0-4]\./.test(installed)) return ['1.4.1', '1.5.8', '1.7.0'];
@@ -17,8 +25,8 @@ function fallbackVersions(installed: string): string[] {
 }
 
 /**
- * 1.5+ names chunks `name`, while 1.4.x uses `hash` for the very same thing.
- * Both are the 64-hex blob filename, so read whichever is present.
+ * 1.5+ names chunks `name`, while 1.4.x and older use `hash` for the very same
+ * thing. Both are the 64-hex blob filename, so read whichever is present.
  */
 type Chunk = { name?: string; hash?: string; offsets: number[] };
 type Manifest = Record<string, { chunks: Chunk[] }>;
@@ -51,23 +59,42 @@ async function fetchWithRetry(url: string, attempts = 3): Promise<Uint8Array | n
  * reassembles each asset from blobs named by a 64-hex hash. Fetching that at
  * runtime inside Electron is fragile (custom-scheme CORS, COEP, offline), so the
  * manifest and every blob are downloaded here and shipped inside `dist/`.
- *
- * Nothing here may fail the build: a missing or unreachable data package only
- * means the app falls back to the runtime proxy in the main process.
  */
 async function bundleAiAssets(): Promise<void> {
   const root = process.cwd();
   const dist = path.join(root, 'dist');
   await mkdir(dist, { recursive: true });
 
-  let installed = '1.7.0';
+  let declared: string | null = null;
+  try {
+    const pkg = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')) as {
+      dependencies?: Record<string, string>;
+    };
+    declared = pkg.dependencies?.['@imgly/background-removal'] ?? null;
+  } catch {
+    // No package.json: skip the alignment check.
+  }
+
+  let installed = declared ?? '1.7.0';
   try {
     const pkg = JSON.parse(
       await readFile(path.join(root, 'node_modules/@imgly/background-removal/package.json'), 'utf8'),
     ) as { version?: string };
     installed = pkg.version ?? installed;
   } catch {
-    // Fall back to the known version below.
+    // Fall back to the declared version below.
+  }
+
+  // The data package format and the accepted model names changed between 1.1 and
+  // 1.7, so a node_modules copy that drifted from package.json cannot work: the
+  // app would bundle one generation's assets and run the other's loader. Stop the
+  // build instead of shipping an app that fails at the first inference.
+  if (declared && installed !== declared) {
+    throw new BuildBlocked(
+      `node_modules berisi @imgly/background-removal v${installed}, sedangkan package.json ` +
+        `meminta v${declared}. Jalankan "npm install" (atau hapus node_modules lalu ` +
+        '"npm install") agar pustaka dan aset AI berasal dari versi yang sama',
+    );
   }
 
   const versions = [...new Set([installed, ...fallbackVersions(installed)])];
@@ -88,8 +115,8 @@ async function bundleAiAssets(): Promise<void> {
     }
 
     // Published data packages do not agree on the layout: most use
-    // `<version>/dist`, 1.4.x uses `@<version>/dist`, and a few put the files
-    // straight under the version.
+    // `<version>/dist`, 1.4.x also answers `@<version>/dist`, and a few put the
+    // files straight under the version.
     const prefixes = [
       `${AI_CDN}/${version}/dist`,
       `${AI_CDN}/@${version}/dist`,
@@ -118,6 +145,8 @@ async function bundleAiAssets(): Promise<void> {
   }
 
   if (!manifestText || !resolvedVersion) {
+    // Nothing to bundle: the app still runs and fetches assets through the main
+    // process proxy on first use, so this must not fail the build.
     console.warn(
       '[ai-assets] Manifest AI tidak dapat diunduh; build tetap dilanjutkan dan aplikasi ' +
         'memakai proxy runtime. Jalankan ulang build saat ada internet untuk mode offline.',
@@ -127,10 +156,8 @@ async function bundleAiAssets(): Promise<void> {
 
   if (resolvedVersion !== installed) {
     console.warn(
-      `[ai-assets] Aset dari data package v${resolvedVersion}, tetapi node_modules berisi ` +
-        `@imgly/background-removal v${installed}. Nama model keduanya berbeda, jadi jalankan ` +
-        `"npm install @imgly/background-removal@${resolvedVersion}" (atau npm install ulang) ` +
-        'agar AI tidak gagal dengan "model not found".',
+      `[ai-assets] Aset dari data package v${resolvedVersion} (v${installed} tidak menyediakan ` +
+        'data package yang cocok). Jalankan "npm install" agar keduanya sama versi.',
     );
   }
 
@@ -198,11 +225,17 @@ async function bundleAiAssets(): Promise<void> {
   await Promise.all(Array.from({ length: 6 }, worker));
 
   if (missing.length > 0) {
-    console.warn(
-      `[ai-assets] ${missing.length}/${sizes.size} blob gagal diunduh; aplikasi akan mengambil ` +
-        'berkas tersebut lewat proxy runtime saat dibutuhkan.',
+    // A manifest without its blobs is worse than no manifest at all: at runtime
+    // the library then reports "Failed to fetch … but got N". Drop the manifest so
+    // the runtime proxy takes over, and stop the build so this cannot ship.
+    await rm(path.join(dist, 'resources.json'), { force: true });
+    await rm(path.join(dist, 'ai.json'), { force: true });
+    throw new BuildBlocked(
+      `${missing.length}/${sizes.size} blob aset AI v${resolvedVersion} gagal diunduh. ` +
+        'Periksa koneksi lalu build ulang — aplikasi tidak dipaketkan tanpa aset ini',
     );
   }
+
   console.log(
     `AI assets: ${sizes.size} blob (${downloaded} diunduh, ${copied} dari cache) → dist/ [v${resolvedVersion}]`,
   );
@@ -220,7 +253,8 @@ function bundleAiPlugin(): Plugin {
       try {
         await bundleAiAssets();
       } catch (error) {
-        // Never fail a build over optional assets: the app still works online.
+        if (error instanceof BuildBlocked) throw error;
+        // Optional assets: the app still runs, it just needs the network for AI.
         console.warn(
           `[ai-assets] Dilewati: ${error instanceof Error ? error.message : error}. ` +
             'Aplikasi memakai proxy runtime untuk aset AI.',
