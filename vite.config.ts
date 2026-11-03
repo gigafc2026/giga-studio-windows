@@ -7,21 +7,54 @@ import tailwindcss from '@tailwindcss/vite';
 const AI_CDN = 'https://staticimgly.com/@imgly/background-removal-data';
 
 /**
- * Thrown for problems that make the packaged app unusable (a library/asset
- * mismatch, or a manifest shipped without its blobs). Those must stop the build;
- * assets that simply cannot be reached only produce a warning.
+ * Thrown for problems that make the packaged app unusable (a library that cannot
+ * provide its model files, or a manifest shipped without its blobs). Those must
+ * stop the build; assets that simply cannot be reached only produce a warning.
  */
 class BuildBlocked extends Error {}
 
+type SemVer = [number, number, number];
+
+function parseVersion(value: string): SemVer {
+  const parts = value.replace(/^[^\d]*/, '').split('.');
+  return [
+    Number.parseInt(parts[0] ?? '0', 10) || 0,
+    Number.parseInt(parts[1] ?? '0', 10) || 0,
+    Number.parseInt(parts[2] ?? '0', 10) || 0,
+  ];
+}
+
+function compare(a: SemVer, b: SemVer): number {
+  for (let i = 0; i < 3; i += 1) {
+    if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1;
+  }
+  return 0;
+}
+
 /**
- * The data package is not published for every library patch release (1.1.5 has
- * none at all). Fall back to a version that uses the *same model naming scheme*:
- * 1.4.x only accepts `small`/`medium`, 1.5+ only accepts `isnet_*`, and mixing
- * the two makes the library report "model not found".
+ * Minimal semver range check: package.json may declare `^1.1.5` or `~1.7.0`
+ * instead of an exact pin, and comparing the strings directly reports a bogus
+ * mismatch ("v1.1.5" vs "v^1.1.5") for a perfectly valid install.
  */
-function fallbackVersions(installed: string): string[] {
-  if (/^1\.[0-4]\./.test(installed)) return ['1.4.1', '1.5.8', '1.7.0'];
-  return ['1.7.0', '1.5.8', '1.4.1'];
+function satisfies(version: string, range: string): boolean {
+  const target = parseVersion(version);
+  return range
+    .split('||')
+    .map((part) => part.trim())
+    .some((spec) => {
+      if (!spec || spec === '*' || spec === 'latest') return true;
+      const op = spec.startsWith('^') ? '^' : spec.startsWith('~') ? '~' : spec.startsWith('>=') ? '>=' : '=';
+      const want = parseVersion(spec.slice(op === '=' ? 0 : op.length));
+      const cmp = compare(target, want);
+      if (op === '^') {
+        if (want[0] > 0) return target[0] === want[0] && cmp >= 0;
+        if (want[1] > 0) return target[0] === 0 && target[1] === want[1] && cmp >= 0;
+        return compare(target, want) === 0;
+      }
+      if (op === '~') return target[0] === want[0] && target[1] === want[1] && cmp >= 0;
+      if (op === '>=') return cmp >= 0;
+      return cmp === 0;
+    });
 }
 
 /**
@@ -59,6 +92,10 @@ async function fetchWithRetry(url: string, attempts = 3): Promise<Uint8Array | n
  * reassembles each asset from blobs named by a 64-hex hash. Fetching that at
  * runtime inside Electron is fragile (custom-scheme CORS, COEP, offline), so the
  * manifest and every blob are downloaded here and shipped inside `dist/`.
+ *
+ * The assets must come from the exact installed version: model names and the
+ * manifest layout differ between generations, and mixing them fails at runtime
+ * with "Failed to fetch /models/… ".
  */
 async function bundleAiAssets(): Promise<void> {
   const root = process.cwd();
@@ -75,55 +112,44 @@ async function bundleAiAssets(): Promise<void> {
     // No package.json: skip the alignment check.
   }
 
-  let installed = declared ?? '1.7.0';
+  let installed = '1.7.0';
   try {
     const pkg = JSON.parse(
       await readFile(path.join(root, 'node_modules/@imgly/background-removal/package.json'), 'utf8'),
     ) as { version?: string };
     installed = pkg.version ?? installed;
   } catch {
-    // Fall back to the declared version below.
+    // Fall back to the default version below.
   }
 
-  // The data package format and the accepted model names changed between 1.1 and
-  // 1.7, so a node_modules copy that drifted from package.json cannot work: the
-  // app would bundle one generation's assets and run the other's loader. Stop the
-  // build instead of shipping an app that fails at the first inference.
-  if (declared && installed !== declared) {
+  if (declared && !satisfies(installed, declared)) {
     throw new BuildBlocked(
       `node_modules berisi @imgly/background-removal v${installed}, sedangkan package.json ` +
-        `meminta v${declared}. Jalankan "npm install" (atau hapus node_modules lalu ` +
+        `meminta ${declared}. Jalankan "npm install" (atau hapus node_modules lalu ` +
         '"npm install") agar pustaka dan aset AI berasal dari versi yang sama',
     );
   }
 
-  const versions = [...new Set([installed, ...fallbackVersions(installed)])];
-  const cache = path.join(root, 'node_modules/.cache/giga-ai');
+  const cache = path.join(root, 'node_modules/.cache/giga-ai', installed);
+  // Published data packages do not agree on the layout: most use `<version>/dist`,
+  // 1.4.x also answers `@<version>/dist`, and a few put the files under the
+  // version itself.
+  const prefixes = [
+    `${AI_CDN}/${installed}/dist`,
+    `${AI_CDN}/@${installed}/dist`,
+    `${AI_CDN}/${installed}`,
+    `${AI_CDN}/@${installed}`,
+  ];
 
   let manifestText: string | null = null;
-  let resolvedVersion: string | null = null;
   let base = '';
 
-  for (const version of versions) {
-    const cachedManifest = path.join(cache, version, 'resources.json');
-    const cached = await readFile(cachedManifest, 'utf8').catch(() => null);
-    if (cached && cached.trim() !== '{}') {
-      manifestText = cached;
-      resolvedVersion = version;
-      base = `${AI_CDN}/${version}/dist`;
-      break;
-    }
-
-    // Published data packages do not agree on the layout: most use
-    // `<version>/dist`, 1.4.x also answers `@<version>/dist`, and a few put the
-    // files straight under the version.
-    const prefixes = [
-      `${AI_CDN}/${version}/dist`,
-      `${AI_CDN}/@${version}/dist`,
-      `${AI_CDN}/${version}`,
-      `${AI_CDN}/@${version}`,
-    ];
-
+  const cachedManifest = path.join(cache, 'resources.json');
+  const cached = await readFile(cachedManifest, 'utf8').catch(() => null);
+  if (cached && cached.trim() !== '{}') {
+    manifestText = cached;
+    base = `${AI_CDN}/${installed}/dist`;
+  } else {
     for (const prefix of prefixes) {
       const url = `${prefix}/resources.json`;
       try {
@@ -132,41 +158,29 @@ async function bundleAiAssets(): Promise<void> {
         const text = new TextDecoder().decode(bytes);
         if (text.trim() === '{}') continue;
         manifestText = text;
-        resolvedVersion = version;
         base = prefix;
-        await mkdir(path.dirname(cachedManifest), { recursive: true });
+        await mkdir(cache, { recursive: true });
         await writeFile(cachedManifest, text, 'utf8');
         break;
       } catch (error) {
         console.warn(`[ai-assets] ${url}: ${error instanceof Error ? error.message : error}`);
       }
     }
-    if (manifestText) break;
   }
 
-  if (!manifestText || !resolvedVersion) {
-    // Nothing to bundle: the app still runs and fetches assets through the main
-    // process proxy on first use, so this must not fail the build.
-    console.warn(
-      '[ai-assets] Manifest AI tidak dapat diunduh; build tetap dilanjutkan dan aplikasi ' +
-        'memakai proxy runtime. Jalankan ulang build saat ada internet untuk mode offline.',
-    );
-    return;
-  }
-
-  if (resolvedVersion !== installed) {
-    console.warn(
-      `[ai-assets] Aset dari data package v${resolvedVersion} (v${installed} tidak menyediakan ` +
-        'data package yang cocok). Jalankan "npm install" agar keduanya sama versi.',
+  if (!manifestText) {
+    // Older releases (1.1.x, for example) never published a data package, so no
+    // amount of retrying produces a working offline model for them. Say so
+    // clearly instead of packaging an app that fails at the first inference.
+    throw new BuildBlocked(
+      `@imgly/background-removal v${installed} tidak menyediakan data package AI di CDN ` +
+        '(manifest 404), sehingga aset model tidak bisa dipaketkan. Jalankan ' +
+        '"npm install @imgly/background-removal@1.7.0" lalu build ulang',
     );
   }
 
   await writeFile(path.join(dist, 'resources.json'), manifestText, 'utf8');
-  await writeFile(
-    path.join(dist, 'ai.json'),
-    JSON.stringify({ version: resolvedVersion, base }),
-    'utf8',
-  );
+  await writeFile(path.join(dist, 'ai.json'), JSON.stringify({ version: installed, base }), 'utf8');
 
   const manifest = JSON.parse(manifestText) as Manifest;
   const sizes = new Map<string, number>();
@@ -188,7 +202,7 @@ async function bundleAiAssets(): Promise<void> {
 
   const worker = async () => {
     for (let name = queue.pop(); name; name = queue.pop()) {
-      const cachedFile = path.join(cache, resolvedVersion!, name);
+      const cachedFile = path.join(cache, name);
       const target = path.join(dist, name);
       const expected = sizes.get(name);
       const cachedSize = await stat(cachedFile).then((info) => info.size).catch(() => -1);
@@ -212,7 +226,7 @@ async function bundleAiAssets(): Promise<void> {
           missing.push(name);
           continue;
         }
-        await mkdir(path.dirname(cachedFile), { recursive: true });
+        await mkdir(cache, { recursive: true });
         await writeFile(cachedFile, bytes);
         await writeFile(target, bytes);
         downloaded += 1;
@@ -231,13 +245,13 @@ async function bundleAiAssets(): Promise<void> {
     await rm(path.join(dist, 'resources.json'), { force: true });
     await rm(path.join(dist, 'ai.json'), { force: true });
     throw new BuildBlocked(
-      `${missing.length}/${sizes.size} blob aset AI v${resolvedVersion} gagal diunduh. ` +
+      `${missing.length}/${sizes.size} blob aset AI v${installed} gagal diunduh. ` +
         'Periksa koneksi lalu build ulang — aplikasi tidak dipaketkan tanpa aset ini',
     );
   }
 
   console.log(
-    `AI assets: ${sizes.size} blob (${downloaded} diunduh, ${copied} dari cache) → dist/ [v${resolvedVersion}]`,
+    `AI assets: ${sizes.size} blob (${downloaded} diunduh, ${copied} dari cache) → dist/ [v${installed}]`,
   );
 }
 
