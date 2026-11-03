@@ -144,11 +144,20 @@ async function serveAiAsset(relative: string): Promise<Response> {
     }
   }
 
-  return new Response(
-    `AI asset ${relative} tidak tersedia (status ${lastStatus || 'jaringan'}). ` +
-      'Bangun ulang aplikasi dengan internet agar aset AI ikut dipaketkan.',
-    { status: 502 },
-  );
+  // Leave a breadcrumb: without one, a missing asset is indistinguishable from a
+  // broken manifest when the user only sees the library's error message.
+  const bases = await aiBases();
+  await fs
+    .writeFile(
+      path.join(app.getPath('userData'), 'ai-error.log'),
+      JSON.stringify({ relative, bases, lastStatus, distDir }, null, 2),
+      'utf8',
+    )
+    .catch(() => undefined);
+
+  return new Response(`AI asset ${relative} tidak tersedia (${lastStatus || 'jaringan'})`, {
+    status: 502,
+  });
 }
 
 function registerAppProtocol(): void {
