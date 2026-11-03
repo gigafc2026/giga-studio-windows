@@ -6,14 +6,13 @@ import { MIME, buildMenu, registerIpc } from './ipc.js';
 
 /**
  * Main process: window lifecycle, window-state persistence and the `app://`
- * protocol that serves the renderer plus the on-device AI assets.
+ * protocol that serves the renderer plus the AI assets.
  *
- * `@imgly/background-removal` does not fetch the ONNX runtime or the model as
- * plain files. It first reads `resources.json` — a manifest that splits every
- * asset into blobs named by a 64-hex hash — and then fetches each blob from
- * `publicPath`, reassembling the bytes itself. Inside Electron those CDN loads
- * are blocked, so both the manifest and the blobs are proxied here, same-origin,
- * and cached on disk. First run needs internet; later runs are offline.
+ * `@imgly/background-removal` reads `resources.json` from `publicPath` and then
+ * reassembles each asset from blobs named by a 64-hex hash. `npm run dist`
+ * bundles the manifest and every blob into `dist/`, so they are served here as
+ * plain files and the AI works with no network at all. If a build skipped the
+ * bundling, the same paths are proxied from the IMG.LY CDN and cached on disk.
  */
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -92,9 +91,8 @@ const assetHeaders = (contentType: string): Record<string, string> => ({
 });
 
 /**
- * Serve an AI asset (`resources.json` or a chunk blob) from the local cache,
- * downloading and caching it the first time. Fetching happens in the main
- * process, which has no CORS/CORP restrictions.
+ * Fallback for builds that skipped the bundling step: download the manifest or a
+ * chunk blob once, cache it under userData, and serve it from then on.
  */
 async function serveAiAsset(relative: string): Promise<Response> {
   if (relative !== 'resources.json' && !CHUNK_NAME.test(relative)) {
@@ -133,29 +131,33 @@ async function serveAiAsset(relative: string): Promise<Response> {
 function registerAppProtocol(): void {
   protocol.handle('app', async (request) => {
     const relative = decodeURIComponent(new URL(request.url).pathname).replace(/^\/+/, '');
+    const target = path.normalize(path.join(distDir, relative || 'index.html'));
 
-    // The manifest and its blobs live at the root of `publicPath`.
+    // Bundled files first: `npm run dist` ships resources.json and every blob in
+    // dist/, so the AI works with no network at all.
+    if (target.startsWith(distDir)) {
+      try {
+        const data = await fs.readFile(target);
+        return new Response(data, {
+          headers: {
+            'content-type': MIME[path.extname(target).toLowerCase()] ?? 'application/octet-stream',
+            // No COOP/COEP: cross-origin isolation would require CORP on every
+            // subresource and buys nothing here, since AI assets are same-origin.
+            'cross-origin-resource-policy': 'cross-origin',
+            'cache-control': 'no-cache',
+          },
+        });
+      } catch {
+        // Fall through: maybe it is an AI asset that was not bundled.
+      }
+    }
+
+    // Fallback for builds made with GIGA_SKIP_AI_ASSETS=1.
     if (relative === 'resources.json' || CHUNK_NAME.test(relative)) {
       return serveAiAsset(relative);
     }
 
-    const target = path.normalize(path.join(distDir, relative || 'index.html'));
-    if (!target.startsWith(distDir)) return new Response('Forbidden', { status: 403 });
-
-    try {
-      const data = await fs.readFile(target);
-      return new Response(data, {
-        headers: {
-          'content-type': MIME[path.extname(target).toLowerCase()] ?? 'application/octet-stream',
-          // No COOP/COEP: cross-origin isolation would require CORP on every
-          // subresource and buys nothing here, since AI assets are same-origin.
-          'cross-origin-resource-policy': 'cross-origin',
-          'cache-control': 'no-cache',
-        },
-      });
-    } catch {
-      return new Response('Not found', { status: 404 });
-    }
+    return new Response('Not found', { status: 404 });
   });
 }
 
