@@ -8,9 +8,8 @@ import { MIME, buildMenu, registerIpc } from './ipc.js';
  * Main process: window lifecycle, window-state persistence and the `app://`
  * protocol that serves the built renderer.
  *
- * The renderer is served from a custom scheme instead of `file://` so every
- * response can carry COOP/COEP headers and the page becomes cross-origin
- * isolated — that is what enables SharedArrayBuffer and multi-threaded ONNX WASM.
+ * The renderer is served from a custom scheme instead of `file://` so responses
+ * can carry explicit headers and the URL stays a normal, secure origin.
  */
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -76,8 +75,11 @@ function registerAppProtocol(): void {
       return new Response(data, {
         headers: {
           'content-type': MIME[path.extname(target).toLowerCase()] ?? 'application/octet-stream',
-          'cross-origin-opener-policy': 'same-origin',
-          'cross-origin-embedder-policy': 'credentialless',
+          // No COOP/COEP: cross-origin isolation would also apply to ONNX
+          // Runtime's wasm loader, which the library fetches from the IMG.LY
+          // CDN; under COEP that load is blocked and InferenceSession fails with
+          // "no available backend found". Without isolation ORT runs WASM
+          // single-threaded — the same trade-off the Android build makes.
           'cross-origin-resource-policy': 'cross-origin',
           'cache-control': 'no-cache',
         },
@@ -91,10 +93,10 @@ function registerAppProtocol(): void {
 /**
  * `@imgly/background-removal` resolves the ONNX runtime from its CDN
  * (`https://staticimgly.com/.../onnxruntime-web/ort-wasm-simd-threaded.jsep.*`).
- * Inside the packaged app that cross-origin load is blocked by the COOP/COEP
- * headers we send, and ORT then reports "no available backend found". Point
- * those two requests at the copies bundled in `dist/assets` instead, which are
- * same-origin and work offline.
+ * Redirecting those requests to the bundled copies would be ideal, but Electron
+ * refuses to redirect a network request to a custom scheme, so the fallback is
+ * to let the CDN load happen (see registerAppProtocol: no COEP header is sent,
+ * which is what used to block it).
  */
 async function routeOrtAssets(): Promise<void> {
   const assets = await fs.readdir(path.join(distDir, 'assets')).catch(() => [] as string[]);

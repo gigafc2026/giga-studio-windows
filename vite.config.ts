@@ -28,10 +28,9 @@ function copyOrtLoader(): Plugin {
 
 /**
  * Electron build. Unlike the hosted web build, the ONNX Runtime wasm is kept in
- * `dist/assets` on purpose: inside the `app://` protocol there is no CDN
- * fallback, and the cross-origin load is blocked by our COOP/COEP headers, which
- * made ORT fail with "no available backend found". Bundling the runtime locally
- * costs ~23 MB but also makes segmentation work on the first run offline.
+ * `dist/assets` on purpose so a future same-origin route can serve it; for now
+ * the library still loads its runtime from the IMG.LY CDN, which works because
+ * the packaged renderer does not send COOP/COEP headers.
  */
 export default defineConfig({
   plugins: [react(), tailwindcss(), copyOrtLoader()],
@@ -44,18 +43,10 @@ export default defineConfig({
   server: {
     port: 5173,
     host: '127.0.0.1',
-    // Cross-origin isolation unlocks SharedArrayBuffer, which lets the ONNX
-    // runtime use multi-threaded WASM (roughly 4x faster segmentation).
-    headers: {
-      'Cross-Origin-Opener-Policy': 'same-origin',
-      'Cross-Origin-Embedder-Policy': 'credentialless',
-    },
-  },
-  preview: {
-    headers: {
-      'Cross-Origin-Opener-Policy': 'same-origin',
-      'Cross-Origin-Embedder-Policy': 'credentialless',
-    },
+    // Deliberately no COOP/COEP: cross-origin isolation blocks the ONNX Runtime
+    // wasm loader that @imgly/background-removal fetches from the IMG.LY CDN.
+    // Keeping dev and the packaged app on the same headers avoids "works in dev,
+    // fails in the installer" surprises.
   },
   build: {
     target: 'es2022',
