@@ -1,4 +1,4 @@
-import { app, BrowserWindow, protocol, screen, shell } from 'electron';
+import { app, BrowserWindow, protocol, screen, session, shell } from 'electron';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -88,6 +88,33 @@ function registerAppProtocol(): void {
   });
 }
 
+/**
+ * `@imgly/background-removal` resolves the ONNX runtime from its CDN
+ * (`https://staticimgly.com/.../onnxruntime-web/ort-wasm-simd-threaded.jsep.*`).
+ * Inside the packaged app that cross-origin load is blocked by the COOP/COEP
+ * headers we send, and ORT then reports "no available backend found". Point
+ * those two requests at the copies bundled in `dist/assets` instead, which are
+ * same-origin and work offline.
+ */
+async function routeOrtAssets(): Promise<void> {
+  const assets = await fs.readdir(path.join(distDir, 'assets')).catch(() => [] as string[]);
+  const local = (extension: string) => {
+    const file = assets.find(
+      (name) => name.startsWith('ort-wasm-simd-threaded') && name.endsWith(extension),
+    );
+    return file ? `app://bundle/assets/${file}` : null;
+  };
+  const wasm = local('.wasm');
+  const mjs = local('.mjs');
+  if (!wasm || !mjs) return;
+
+  session.defaultSession.webRequest.onBeforeRequest({ urls: ['*://*/*ort-wasm*'] }, (details, callback) => {
+    if (details.url.startsWith('app://')) return callback({});
+    const target = details.url.endsWith('.mjs') ? mjs : wasm;
+    callback({ redirectURL: target });
+  });
+}
+
 async function createWindow(): Promise<void> {
   const state = await readWindowState();
   // Keep the window inside the visible work area: a size restored from a larger
@@ -160,6 +187,7 @@ if (!app.requestSingleInstanceLock()) {
 
   app.whenReady().then(async () => {
     registerAppProtocol();
+    await routeOrtAssets();
     registerIpc(getWindow);
     buildMenu(getWindow, isDev);
     await createWindow();

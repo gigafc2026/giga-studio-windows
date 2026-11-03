@@ -1,41 +1,43 @@
+import { copyFile, mkdir, readdir } from 'node:fs/promises';
+import path from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
 /**
- * `@imgly/background-removal` loads its ONNX runtime (.mjs + .wasm) from its own
- * CDN at runtime through `env.wasm.wasmPaths`, but bundling `onnxruntime-web`
- * makes Vite emit a copy of the 24 MB JSEP wasm as a static asset. That file is
- * never requested and only bloats the packaged app, so drop it.
+ * onnxruntime-web loads its runtime as a pair (`.mjs` loader + `.wasm` binary).
+ * Vite emits the wasm as an asset but not the loader, so copy the loader next to
+ * it; the Electron main process rewrites ORT requests to these local files.
  */
-function dropUnusedOrtWasm(): Plugin {
-  const LIMIT = 10 * 1024 * 1024;
+function copyOrtLoader(): Plugin {
+  const source = path.join(process.cwd(), 'node_modules/onnxruntime-web/dist');
+  const target = path.join(process.cwd(), 'dist/assets');
   return {
-    name: 'drop-unused-ort-wasm',
+    name: 'copy-ort-loader',
     apply: 'build',
-    generateBundle(_options, bundle) {
-      for (const [fileName, output] of Object.entries(bundle)) {
-        if (output.type !== 'asset' || !fileName.endsWith('.wasm')) continue;
-        const size =
-          typeof output.source === 'string' ? output.source.length : output.source.byteLength;
-        if (size > LIMIT) {
-          delete bundle[fileName];
-          this.warn(
-            `Dropped ${fileName} (${(size / 1024 / 1024).toFixed(1)} MB): ORT loads its wasm from the IMG.LY CDN at runtime.`,
-          );
-        }
+    async closeBundle() {
+      await mkdir(target, { recursive: true });
+      const files = await readdir(source).catch(() => [] as string[]);
+      for (const file of files) {
+        if (!/^ort-wasm-simd-threaded(\.jsep)?\.mjs$/.test(file)) continue;
+        await copyFile(path.join(source, file), path.join(target, file));
       }
     },
   };
 }
 
+/**
+ * Electron build. Unlike the hosted web build, the ONNX Runtime wasm is kept in
+ * `dist/assets` on purpose: inside the `app://` protocol there is no CDN
+ * fallback, and the cross-origin load is blocked by our COOP/COEP headers, which
+ * made ORT fail with "no available backend found". Bundling the runtime locally
+ * costs ~23 MB but also makes segmentation work on the first run offline.
+ */
 export default defineConfig({
-  plugins: [react(), tailwindcss(), dropUnusedOrtWasm()],
+  plugins: [react(), tailwindcss(), copyOrtLoader()],
   // The packaged renderer is served from `app://bundle/index.html`, so asset
   // URLs must stay relative instead of pointing at the filesystem root.
   base: './',
-  // The background-removal package ships wasm-backed ONNX runtime; keeping it
-  // out of the pre-bundler avoids breaking its dynamic worker/wasm loading.
   optimizeDeps: {
     exclude: ['@imgly/background-removal', 'onnxruntime-web'],
   },
