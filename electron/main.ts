@@ -6,13 +6,15 @@ import { MIME, buildMenu, registerIpc } from './ipc.js';
 
 /**
  * Main process: window lifecycle, window-state persistence and the `app://`
- * protocol that serves the renderer plus the AI assets.
+ * protocol that serves the renderer plus the on-device AI assets.
  *
- * `@imgly/background-removal` reads `resources.json` from `publicPath` and then
- * reassembles each asset from blobs named by a 64-hex hash. `npm run dist`
- * bundles the manifest and every blob into `dist/`, so they are served here as
- * plain files and the AI works with no network at all. If a build skipped the
- * bundling, the same paths are proxied from the IMG.LY CDN and cached on disk.
+ * `@imgly/background-removal` does not fetch the ONNX runtime or the model as
+ * plain files. It reads `resources.json` — a manifest that splits every asset
+ * into blobs named by a 64-hex hash — and then fetches each blob from
+ * `publicPath`. `npm run build` therefore downloads the manifest and all blobs
+ * into `dist/`, so here they are just files: the AI works with no network at
+ * all. Builds made with `GIGA_SKIP_AI_ASSETS=1` have none of them, and for
+ * those the same paths are proxied and cached under userData.
  */
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -75,13 +77,21 @@ async function writeWindowState(window: BrowserWindow): Promise<void> {
 /* AI assets                                                           */
 /* ------------------------------------------------------------------ */
 
-async function aiVersion(): Promise<string | null> {
-  try {
-    const raw = await fs.readFile(path.join(distDir, 'ai.json'), 'utf8');
-    return (JSON.parse(raw) as { version?: string }).version ?? null;
-  } catch {
-    return null;
-  }
+/** Versions known to publish a data package, used when the build bundled none. */
+const AI_VERSIONS = ['1.7.0', '1.6.0'];
+
+/** Base URLs to try for AI assets, best first: the one the build recorded, then known versions. */
+async function aiBases(): Promise<string[]> {
+  const bundled = await fs
+    .readFile(path.join(distDir, 'ai.json'), 'utf8')
+    .then((raw) => {
+      const parsed = JSON.parse(raw) as { version?: string; base?: string };
+      return parsed.base ?? (parsed.version ? `${AI_CDN}/${parsed.version}/dist` : null);
+    })
+    .catch(() => null);
+
+  const bases = [bundled, ...AI_VERSIONS.map((version) => `${AI_CDN}/${version}/dist`)];
+  return [...new Set(bases.filter((value): value is string => Boolean(value)))];
 }
 
 const assetHeaders = (contentType: string): Record<string, string> => ({
@@ -91,8 +101,9 @@ const assetHeaders = (contentType: string): Record<string, string> => ({
 });
 
 /**
- * Fallback for builds that skipped the bundling step: download the manifest or a
- * chunk blob once, cache it under userData, and serve it from then on.
+ * Serve an AI asset (`resources.json` or a chunk blob) from the local cache,
+ * downloading and caching it the first time. Fetching happens in the main
+ * process, which has no CORS/CORP restrictions.
  */
 async function serveAiAsset(relative: string): Promise<Response> {
   if (relative !== 'resources.json' && !CHUNK_NAME.test(relative)) {
@@ -101,31 +112,40 @@ async function serveAiAsset(relative: string): Promise<Response> {
 
   const cacheDir = path.join(app.getPath('userData'), 'ai-assets');
   const cacheFile = path.join(cacheDir, relative === 'resources.json' ? 'resources.json' : relative);
-  const contentType = relative === 'resources.json' ? 'application/json' : 'application/octet-stream';
 
   try {
     const cached = await fs.readFile(cacheFile);
-    return new Response(cached, { headers: assetHeaders(contentType) });
+    return new Response(cached, {
+      headers: assetHeaders(relative === 'resources.json' ? 'application/json' : 'application/octet-stream'),
+    });
   } catch {
     // Not cached yet.
   }
 
-  const version = await aiVersion();
-  if (!version) return new Response('AI metadata missing (dist/ai.json)', { status: 500 });
+  const contentType = relative === 'resources.json' ? 'application/json' : 'application/octet-stream';
+  let lastStatus = 0;
 
-  try {
-    const upstream = await net.fetch(`${AI_CDN}/${version}/dist/${relative}`);
-    if (!upstream.ok) {
-      return new Response(`AI asset fetch failed (${upstream.status})`, { status: 502 });
+  for (const base of await aiBases()) {
+    try {
+      const upstream = await net.fetch(`${base}/${relative}`);
+      if (!upstream.ok) {
+        lastStatus = upstream.status;
+        continue;
+      }
+      const buffer = new Uint8Array(await upstream.arrayBuffer());
+      await fs.mkdir(cacheDir, { recursive: true });
+      await fs.writeFile(cacheFile, buffer).catch(() => undefined);
+      return new Response(buffer, { headers: assetHeaders(contentType) });
+    } catch {
+      // Try the next candidate version.
     }
-    const buffer = new Uint8Array(await upstream.arrayBuffer());
-    await fs.mkdir(cacheDir, { recursive: true });
-    await fs.writeFile(cacheFile, buffer).catch(() => undefined);
-    return new Response(buffer, { headers: assetHeaders(contentType) });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : 'unknown error';
-    return new Response(`AI asset fetch failed: ${message}`, { status: 502 });
   }
+
+  return new Response(
+    `AI asset ${relative} tidak tersedia (status ${lastStatus || 'jaringan'}). ` +
+      'Bangun ulang aplikasi dengan internet agar aset AI ikut dipaketkan.',
+    { status: 502 },
+  );
 }
 
 function registerAppProtocol(): void {
