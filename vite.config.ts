@@ -5,8 +5,16 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
 const AI_CDN = 'https://staticimgly.com/@imgly/background-removal-data';
-/** The data package does not publish every library version; try known good ones. */
-const FALLBACK_VERSIONS = ['1.7.0', '1.6.0'];
+/**
+ * The data package is not published for every library patch release. Fall back
+ * to a version that uses the *same model naming scheme*: 1.4.x only accepts
+ * `small`/`medium`, 1.5+ only accepts `isnet_*`, and mixing the two makes the
+ * library report "model not found".
+ */
+function fallbackVersions(installed: string): string[] {
+  if (/^1\.[0-4]\./.test(installed)) return ['1.4.1', '1.5.8', '1.7.0'];
+  return ['1.7.0', '1.5.8', '1.4.1'];
+}
 
 type Chunk = { name: string; offsets: number[] };
 type Manifest = Record<string, { chunks: Chunk[] }>;
@@ -56,7 +64,7 @@ async function bundleAiAssets(): Promise<void> {
     // Fall back to the known version below.
   }
 
-  const versions = [...new Set([installed, ...FALLBACK_VERSIONS])];
+  const versions = [...new Set([installed, ...fallbackVersions(installed)])];
   const cache = path.join(root, 'node_modules/.cache/giga-ai');
 
   let manifestText: string | null = null;
@@ -73,7 +81,18 @@ async function bundleAiAssets(): Promise<void> {
       break;
     }
 
-    for (const url of [`${AI_CDN}/${version}/dist/resources.json`, `${AI_CDN}/${version}/resources.json`]) {
+    // Published data packages do not agree on the layout: most use
+    // `<version>/dist`, 1.4.x uses `@<version>/dist`, and a few put the files
+    // straight under the version.
+    const prefixes = [
+      `${AI_CDN}/${version}/dist`,
+      `${AI_CDN}/@${version}/dist`,
+      `${AI_CDN}/${version}`,
+      `${AI_CDN}/@${version}`,
+    ];
+
+    for (const prefix of prefixes) {
+      const url = `${prefix}/resources.json`;
       try {
         const bytes = await fetchWithRetry(url);
         if (!bytes) continue;
@@ -81,7 +100,7 @@ async function bundleAiAssets(): Promise<void> {
         if (text.trim() === '{}') continue;
         manifestText = text;
         resolvedVersion = version;
-        base = url.slice(0, url.indexOf('/resources.json'));
+        base = prefix;
         await mkdir(path.dirname(cachedManifest), { recursive: true });
         await writeFile(cachedManifest, text, 'utf8');
         break;
@@ -98,6 +117,15 @@ async function bundleAiAssets(): Promise<void> {
         'memakai proxy runtime. Jalankan ulang build saat ada internet untuk mode offline.',
     );
     return;
+  }
+
+  if (resolvedVersion !== installed) {
+    console.warn(
+      `[ai-assets] Aset dari data package v${resolvedVersion}, tetapi node_modules berisi ` +
+        `@imgly/background-removal v${installed}. Nama model keduanya berbeda, jadi jalankan ` +
+        `"npm install @imgly/background-removal@${resolvedVersion}" (atau npm install ulang) ` +
+        'agar AI tidak gagal dengan "model not found".',
+    );
   }
 
   await writeFile(path.join(dist, 'resources.json'), manifestText, 'utf8');
