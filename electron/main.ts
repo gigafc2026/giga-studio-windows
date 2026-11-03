@@ -1,0 +1,165 @@
+import { app, BrowserWindow, protocol, shell } from 'electron';
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { MIME, buildMenu, registerIpc } from './ipc.js';
+
+/**
+ * Main process: window lifecycle, window-state persistence and the `app://`
+ * protocol that serves the built renderer.
+ *
+ * The renderer is served from a custom scheme instead of `file://` so every
+ * response can carry COOP/COEP headers and the page becomes cross-origin
+ * isolated — that is what enables SharedArrayBuffer and multi-threaded ONNX WASM.
+ */
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const rootDir = path.join(here, '..');
+const distDir = path.join(rootDir, 'dist');
+const preloadPath = path.join(rootDir, 'electron', 'preload.cjs');
+const devUrl = process.env.GIGA_DEV_URL;
+const isDev = Boolean(devUrl);
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'app',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true,
+    },
+  },
+]);
+
+let mainWindow: BrowserWindow | null = null;
+const getWindow = () => mainWindow;
+
+type WindowState = { width: number; height: number; x?: number; y?: number; maximized?: boolean };
+
+const stateFile = () => path.join(app.getPath('userData'), 'window-state.json');
+
+async function readWindowState(): Promise<WindowState> {
+  try {
+    const parsed = JSON.parse(await fs.readFile(stateFile(), 'utf8')) as WindowState;
+    if (typeof parsed.width !== 'number' || typeof parsed.height !== 'number') throw new Error('bad');
+    return parsed;
+  } catch {
+    return { width: 1440, height: 900 };
+  }
+}
+
+async function writeWindowState(window: BrowserWindow): Promise<void> {
+  if (window.isDestroyed()) return;
+  const bounds = window.isMaximized() ? window.getNormalBounds() : window.getBounds();
+  try {
+    await fs.mkdir(path.dirname(stateFile()), { recursive: true });
+    await fs.writeFile(
+      stateFile(),
+      JSON.stringify({ ...bounds, maximized: window.isMaximized() }),
+      'utf8',
+    );
+  } catch {
+    // Losing the window position is not worth surfacing to the user.
+  }
+}
+
+function registerAppProtocol(): void {
+  protocol.handle('app', async (request) => {
+    const relative = decodeURIComponent(new URL(request.url).pathname).replace(/^\/+/, '');
+    const target = path.normalize(path.join(distDir, relative || 'index.html'));
+    if (!target.startsWith(distDir)) return new Response('Forbidden', { status: 403 });
+
+    try {
+      const data = await fs.readFile(target);
+      return new Response(data, {
+        headers: {
+          'content-type': MIME[path.extname(target).toLowerCase()] ?? 'application/octet-stream',
+          'cross-origin-opener-policy': 'same-origin',
+          'cross-origin-embedder-policy': 'credentialless',
+          'cross-origin-resource-policy': 'cross-origin',
+          'cache-control': 'no-cache',
+        },
+      });
+    } catch {
+      return new Response('Not found', { status: 404 });
+    }
+  });
+}
+
+async function createWindow(): Promise<void> {
+  const state = await readWindowState();
+  const window = new BrowserWindow({
+    width: state.width,
+    height: state.height,
+    x: state.x,
+    y: state.y,
+    minWidth: 1100,
+    minHeight: 720,
+    backgroundColor: '#0b0b12',
+    title: 'Giga Studio',
+    show: false,
+    webPreferences: {
+      preload: preloadPath,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
+      spellcheck: false,
+    },
+  });
+
+  mainWindow = window;
+  if (state.maximized) window.maximize();
+  window.once('ready-to-show', () => window.show());
+
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    void shell.openExternal(url);
+    return { action: 'deny' };
+  });
+
+  const remember = () => void writeWindowState(window);
+  window.on('resize', remember);
+  window.on('move', remember);
+  window.on('maximize', remember);
+  window.on('unmaximize', remember);
+  window.on('close', remember);
+  window.on('closed', () => {
+    mainWindow = null;
+  });
+
+  if (devUrl) {
+    await window.loadURL(devUrl);
+    window.webContents.openDevTools({ mode: 'detach' });
+  } else {
+    await window.loadURL('app://bundle/index.html');
+  }
+}
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (!mainWindow) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
+  });
+
+  app.commandLine.appendSwitch('enable-unsafe-webgpu');
+
+  app.whenReady().then(async () => {
+    registerAppProtocol();
+    registerIpc(getWindow);
+    buildMenu(getWindow, isDev);
+    await createWindow();
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) void createWindow();
+    });
+  });
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') app.quit();
+  });
+}
