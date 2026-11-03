@@ -1,4 +1,4 @@
-import { app, BrowserWindow, protocol, shell } from 'electron';
+import { app, BrowserWindow, protocol, screen, shell } from 'electron';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -90,11 +90,21 @@ function registerAppProtocol(): void {
 
 async function createWindow(): Promise<void> {
   const state = await readWindowState();
+  // Keep the window inside the visible work area: a size restored from a larger
+  // monitor would otherwise open half off-screen and look broken.
+  const workArea = screen.getPrimaryDisplay().workAreaSize;
+  const width = Math.min(state.width, Math.max(1100, workArea.width - 80));
+  const height = Math.min(state.height, Math.max(720, workArea.height - 80));
+  const maxX = Math.max(0, workArea.width - width);
+  const maxY = Math.max(0, workArea.height - height);
+  const x = typeof state.x === 'number' ? Math.min(Math.max(state.x, 0), maxX) : undefined;
+  const y = typeof state.y === 'number' ? Math.min(Math.max(state.y, 0), maxY) : undefined;
+
   const window = new BrowserWindow({
-    width: state.width,
-    height: state.height,
-    x: state.x,
-    y: state.y,
+    width,
+    height,
+    x,
+    y,
     minWidth: 1100,
     minHeight: 720,
     backgroundColor: '#0b0b12',
