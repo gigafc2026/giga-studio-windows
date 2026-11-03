@@ -1,0 +1,72 @@
+#!/usr/bin/env node
+/**
+ * Copies the shared Giga Studio renderer (React + TypeScript + Tailwind) from a
+ * checkout of `giga-studio-android` into this repo, then applies the
+ * Windows-only overrides.
+ *
+ * The renderer is the single source of truth for every feature (image, video,
+ * audio, AI). Keeping it in one repo and syncing it here means the Windows build
+ * can never drift from Android: `npm run sync` brings in the latest pipeline.
+ *
+ * Source location, in order of precedence:
+ *   1. `GIGA_SOURCE` environment variable
+ *   2. `../giga-studio-android` next to this repo
+ */
+import { cp, mkdir, rm, stat, readdir } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const source = path.resolve(
+  process.env.GIGA_SOURCE ?? path.join(root, '..', 'giga-studio-android'),
+);
+
+const SHARED = ['src', 'public', 'index.html'];
+const OVERRIDES = [
+  ['overrides/save.ts', 'src/lib/save.ts'],
+  ['overrides/electron.d.ts', 'src/electron.d.ts'],
+];
+
+async function exists(target) {
+  try {
+    await stat(target);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function countFiles(dir) {
+  let total = 0;
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    total += entry.isDirectory() ? await countFiles(path.join(dir, entry.name)) : 1;
+  }
+  return total;
+}
+
+if (!(await exists(path.join(source, 'src', 'App.tsx')))) {
+  console.error(
+    `Renderer tidak ditemukan di ${source}.\n` +
+      'Set GIGA_SOURCE ke folder checkout giga-studio-android, atau clone repo itu\n' +
+      'sebagai folder bersebelahan dengan repo ini.',
+  );
+  process.exit(1);
+}
+
+for (const item of SHARED) {
+  const from = path.join(source, item);
+  const to = path.join(root, item);
+  if (!(await exists(from))) continue;
+  await rm(to, { recursive: true, force: true });
+  await cp(from, to, { recursive: true });
+}
+
+for (const [from, to] of OVERRIDES) {
+  const target = path.join(root, to);
+  await mkdir(path.dirname(target), { recursive: true });
+  await cp(path.join(root, from), target, { force: true });
+}
+
+const files = await countFiles(path.join(root, 'src'));
+console.log(`Renderer disinkronkan dari ${source} (${files} berkas di src/).`);
+console.log(`Override Windows: ${OVERRIDES.map(([, to]) => to).join(', ')}`);
