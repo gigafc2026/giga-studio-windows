@@ -6,12 +6,14 @@ import { MIME, buildMenu, registerIpc } from './ipc.js';
 
 /**
  * Main process: window lifecycle, window-state persistence and the `app://`
- * protocol that serves the built renderer plus the on-device AI assets.
+ * protocol that serves the renderer plus the on-device AI assets.
  *
- * Everything the AI needs is same-origin here: `dist/onnxruntime-web` holds the
- * ONNX runtime, and `/models/<name>` is proxied from the IMG.LY CDN once and then
- * cached on disk. That removes the cross-origin load that used to fail with
- * "no available backend found" inside Electron.
+ * `@imgly/background-removal` does not fetch the ONNX runtime or the model as
+ * plain files. It first reads `resources.json` — a manifest that splits every
+ * asset into blobs named by a 64-hex hash — and then fetches each blob from
+ * `publicPath`, reassembling the bytes itself. Inside Electron those CDN loads
+ * are blocked, so both the manifest and the blobs are proxied here, same-origin,
+ * and cached on disk. First run needs internet; later runs are offline.
  */
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -22,6 +24,8 @@ const devUrl = process.env.GIGA_DEV_URL;
 const isDev = Boolean(devUrl);
 
 const AI_CDN = 'https://staticimgly.com/@imgly/background-removal-data';
+/** Asset blobs in `resources.json` are referenced by their 64-hex hash. */
+const CHUNK_NAME = /^[a-f0-9]{64}$/i;
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -72,39 +76,38 @@ async function writeWindowState(window: BrowserWindow): Promise<void> {
 /* AI assets                                                           */
 /* ------------------------------------------------------------------ */
 
-type AiMeta = { version?: string };
-
 async function aiVersion(): Promise<string | null> {
   try {
-    const meta = JSON.parse(await fs.readFile(path.join(distDir, 'ai.json'), 'utf8')) as AiMeta;
-    return meta.version ?? null;
+    const raw = await fs.readFile(path.join(distDir, 'ai.json'), 'utf8');
+    return (JSON.parse(raw) as { version?: string }).version ?? null;
   } catch {
     return null;
   }
 }
 
-function modelResponse(data: Uint8Array): Response {
-  return new Response(data, {
-    headers: {
-      'content-type': 'application/octet-stream',
-      'cross-origin-resource-policy': 'cross-origin',
-      'cache-control': 'public, max-age=31536000, immutable',
-    },
-  });
-}
+const assetHeaders = (contentType: string): Record<string, string> => ({
+  'content-type': contentType,
+  'cross-origin-resource-policy': 'cross-origin',
+  'cache-control': 'public, max-age=31536000, immutable',
+});
 
 /**
- * `/models/<name>` — serve from the on-disk cache, otherwise download the blob
- * from the IMG.LY CDN and cache it. Doing the fetch in the main process avoids
- * CORS/COEP entirely and makes later runs work offline.
+ * Serve an AI asset (`resources.json` or a chunk blob) from the local cache,
+ * downloading and caching it the first time. Fetching happens in the main
+ * process, which has no CORS/CORP restrictions.
  */
-async function serveModel(name: string): Promise<Response> {
-  if (!/^[a-z0-9._-]+$/i.test(name)) return new Response('Bad model name', { status: 400 });
+async function serveAiAsset(relative: string): Promise<Response> {
+  if (relative !== 'resources.json' && !CHUNK_NAME.test(relative)) {
+    return new Response('Bad AI asset', { status: 400 });
+  }
 
-  const cacheDir = path.join(app.getPath('userData'), 'ai-models');
-  const cacheFile = path.join(cacheDir, name);
+  const cacheDir = path.join(app.getPath('userData'), 'ai-assets');
+  const cacheFile = path.join(cacheDir, relative === 'resources.json' ? 'resources.json' : relative);
+  const contentType = relative === 'resources.json' ? 'application/json' : 'application/octet-stream';
+
   try {
-    return modelResponse(await fs.readFile(cacheFile));
+    const cached = await fs.readFile(cacheFile);
+    return new Response(cached, { headers: assetHeaders(contentType) });
   } catch {
     // Not cached yet.
   }
@@ -113,15 +116,17 @@ async function serveModel(name: string): Promise<Response> {
   if (!version) return new Response('AI metadata missing (dist/ai.json)', { status: 500 });
 
   try {
-    const upstream = await net.fetch(`${AI_CDN}/${version}/dist/models/${name}`);
-    if (!upstream.ok) return new Response(`Model fetch failed (${upstream.status})`, { status: 502 });
+    const upstream = await net.fetch(`${AI_CDN}/${version}/dist/${relative}`);
+    if (!upstream.ok) {
+      return new Response(`AI asset fetch failed (${upstream.status})`, { status: 502 });
+    }
     const buffer = new Uint8Array(await upstream.arrayBuffer());
     await fs.mkdir(cacheDir, { recursive: true });
     await fs.writeFile(cacheFile, buffer).catch(() => undefined);
-    return modelResponse(buffer);
+    return new Response(buffer, { headers: assetHeaders(contentType) });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'unknown error';
-    return new Response(`Model fetch failed: ${message}`, { status: 502 });
+    return new Response(`AI asset fetch failed: ${message}`, { status: 502 });
   }
 }
 
@@ -129,8 +134,9 @@ function registerAppProtocol(): void {
   protocol.handle('app', async (request) => {
     const relative = decodeURIComponent(new URL(request.url).pathname).replace(/^\/+/, '');
 
-    if (relative.startsWith('models/')) {
-      return serveModel(relative.slice('models/'.length));
+    // The manifest and its blobs live at the root of `publicPath`.
+    if (relative === 'resources.json' || CHUNK_NAME.test(relative)) {
+      return serveAiAsset(relative);
     }
 
     const target = path.normalize(path.join(distDir, relative || 'index.html'));
@@ -141,9 +147,8 @@ function registerAppProtocol(): void {
       return new Response(data, {
         headers: {
           'content-type': MIME[path.extname(target).toLowerCase()] ?? 'application/octet-stream',
-          // No COOP/COEP on purpose: cross-origin isolation would require CORP on
-          // every subresource and is incompatible with the wasm loader's blob
-          // workers; the AI assets are same-origin, so it buys nothing here.
+          // No COOP/COEP: cross-origin isolation would require CORP on every
+          // subresource and buys nothing here, since AI assets are same-origin.
           'cross-origin-resource-policy': 'cross-origin',
           'cache-control': 'no-cache',
         },
