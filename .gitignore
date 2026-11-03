@@ -1,0 +1,12 @@
+node_modules
+dist
+electron-dist
+release
+*.local
+.env
+.DS_Store
+
+# Renderer is synced from giga-studio-android (npm run sync), never committed here.
+src/
+public/
+index.html
