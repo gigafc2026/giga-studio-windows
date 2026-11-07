@@ -177,7 +177,7 @@ async function bundleAiAssets(): Promise<void> {
     // and a fresh "npm install" fixes both in one step.
     throw new BuildBlocked(
       `@imgly/background-removal v${installed} tidak menyediakan data package AI di CDN ` +
-        `(manifest 404), sehingga aset model tidak bisa dipaketkan. ` +
+        '(manifest 404), sehingga aset model tidak bisa dipaketkan. ' +
         (declared
           ? `package.json meminta ${declared}; jalankan "npm install" supaya ` +
             'node_modules mengikuti package.json (atau ' +
