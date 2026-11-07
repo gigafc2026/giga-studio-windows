@@ -2,6 +2,7 @@ import { app, BrowserWindow, net, protocol, screen, shell } from 'electron';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { openMasterWindow, registerFamily } from './family.js';
 import { MIME, buildMenu, registerIpc } from './ipc.js';
 
 /**
@@ -9,17 +10,17 @@ import { MIME, buildMenu, registerIpc } from './ipc.js';
  * protocol that serves the renderer plus the on-device AI assets.
  *
  * `@imgly/background-removal` does not fetch the ONNX runtime or the model as
- * plain files. It reads `resources.json` — a manifest that splits every asset
- * into blobs named by a 64-hex hash — and then fetches each blob from
- * `publicPath`. `npm run build` therefore downloads the manifest and all blobs
- * into `dist/`, so here they are just files: the AI works with no network at
- * all. Builds made with `GIGA_SKIP_AI_ASSETS=1` have none of them, and for
- * those the same paths are proxied and cached under userData.
+ * plain files. It first reads `resources.json` — a manifest that splits every
+ * asset into blobs named by a 64-hex hash — and then fetches each blob from
+ * `publicPath`, reassembling the bytes itself. Inside Electron those CDN loads
+ * are blocked, so both the manifest and the blobs are proxied here, same-origin,
+ * and cached on disk. First run needs internet; later runs are offline.
  */
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.join(here, '..');
 const distDir = path.join(rootDir, 'dist');
+const masterDir = path.join(rootDir, 'master');
 const preloadPath = path.join(rootDir, 'electron', 'preload.cjs');
 const devUrl = process.env.GIGA_DEV_URL;
 const isDev = Boolean(devUrl);
@@ -165,6 +166,25 @@ function registerAppProtocol(): void {
     const relative = decodeURIComponent(new URL(request.url).pathname).replace(/^\/+/, '');
     const target = path.normalize(path.join(distDir, relative || 'index.html'));
 
+    // Jendela "Pemantauan Keluarga" tinggal di master/, di luar dist/, supaya
+    // `npm run sync` (yang menimpa dist/ dan src/) tidak pernah menghapusnya.
+    if (relative.startsWith('master/')) {
+      const file = path.normalize(path.join(masterDir, relative.slice('master/'.length)));
+      if (file.startsWith(masterDir)) {
+        try {
+          const data = await fs.readFile(file);
+          return new Response(data, {
+            headers: {
+              'content-type': MIME[path.extname(file).toLowerCase()] ?? 'text/plain; charset=utf-8',
+              'cache-control': 'no-store',
+            },
+          });
+        } catch {
+          return new Response('Not found', { status: 404 });
+        }
+      }
+    }
+
     // Bundled files first: `npm run dist` ships resources.json and every blob in
     // dist/, so the AI works with no network at all.
     if (target.startsWith(distDir)) {
@@ -270,7 +290,8 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(async () => {
     registerAppProtocol();
     registerIpc(getWindow);
-    buildMenu(getWindow, isDev);
+    registerFamily();
+    buildMenu(getWindow, isDev, openMasterWindow);
     await createWindow();
 
     app.on('activate', () => {

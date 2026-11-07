@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'" />
+    <title>Pemantauan Keluarga</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div>
+        <h1>Pemantauan Keluarga</h1>
+        <p class="muted" id="connection">Menghubungkan…</p>
+      </div>
+      <button id="refresh" class="ghost" type="button">Muat ulang data</button>
+    </header>
+
+    <section class="setup" id="setup">
+      <h2>Hubungkan ke relay</h2>
+      <p class="muted">
+        Relay adalah satu-satunya jalur data antara aplikasi ini dan perangkat anak. Jalankan
+        <code>node relay/server.mjs</code> di komputer yang menyala terus (atau VPS), lalu isi
+        alamat dan kunci keluarganya di sini.
+      </p>
+      <div class="grid">
+        <label>
+          <span>Alamat relay</span>
+          <input id="relay-url" type="url" placeholder="http://192.168.1.10:8788" autocomplete="off" />
+        </label>
+        <label>
+          <span>Kunci keluarga</span>
+          <input id="relay-key" type="password" placeholder="tempel kunci dari relay" autocomplete="off" />
+        </label>
+      </div>
+      <div class="row">
+        <button id="save-config" type="button">Simpan &amp; sambungkan</button>
+        <span class="muted" id="setup-status"></span>
+      </div>
+    </section>
+
+    <section class="pairing">
+      <div class="row">
+        <button id="make-code" type="button">Buat kode pairing</button>
+        <span class="muted">Masukkan kode ini di aplikasi anak (tab Tentang → Pemantauan Keluarga).</span>
+      </div>
+      <div id="code-box" class="code hidden">
+        <strong id="code-value">------</strong>
+        <span class="muted" id="code-expiry"></span>
+      </div>
+    </section>
+
+    <main class="layout">
+      <section class="devices">
+        <h2>Perangkat</h2>
+        <div id="device-list" class="stack"></div>
+      </section>
+
+      <section class="feed">
+        <h2>Aktivitas terbaru</h2>
+        <div id="event-list" class="stack"></div>
+      </section>
+    </main>
+
+    <script src="app.js"></script>
+  </body>
+</html>

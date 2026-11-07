@@ -10,6 +10,7 @@ files:
   - dist/**/*
   - electron-dist/**/*
   - electron/preload.cjs
+  - master/**/*
   - package.json
 
 asar: true

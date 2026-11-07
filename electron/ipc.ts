@@ -127,7 +127,11 @@ async function pickAndSend(kind: MediaKind, getWindow: () => BrowserWindow | nul
   }
 }
 
-export function buildMenu(getWindow: () => BrowserWindow | null, isDev: boolean): void {
+export function buildMenu(
+  getWindow: () => BrowserWindow | null,
+  isDev: boolean,
+  openMaster: () => void,
+): void {
   const template: Electron.MenuItemConstructorOptions[] = [
     {
       label: 'Berkas',
@@ -161,6 +165,16 @@ export function buildMenu(getWindow: () => BrowserWindow | null, isDev: boolean)
         { role: 'copy', label: 'Salin' },
         { role: 'paste', label: 'Tempel' },
         { role: 'selectAll', label: 'Pilih semua' },
+      ],
+    },
+    {
+      label: 'Keluarga',
+      submenu: [
+        {
+          label: 'Pemantauan Keluarga…',
+          accelerator: 'CmdOrCtrl+Shift+F',
+          click: () => openMaster(),
+        },
       ],
     },
     {
