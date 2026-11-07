@@ -11,6 +11,10 @@
  * Pengukuran dinormalkan dengan `separation.gain`, jadi angkanya menggambarkan
  * kualitas pemisahan saja, bukan penurunan level anti-clipping.
  *
+ * Skenario terakhir menambahkan drum di tengah (kick, snare, hat). Trek instrumen
+ * harus tetap memuat drum itu; tanpa itu hasil panning terdengar kopong meskipun
+ * kebocoran vokalnya sangat rendah.
+ *
  * Jalankan: npm run test:karaoke
  */
 import { separate } from '../karaoke/separate.ts';
@@ -150,6 +154,72 @@ for (const { name, left, right, expectSide } of scenarios) {
   );
   record(name, 'instrumen bocor ke trek vokal', db(sideInVocal / amplitudeAt(leftInstrumentRef, SIDE_HZ)), 'info', 0, 'idealnya jauh di bawah 0 dB');
 }
+
+/* ------------------------------------------------------------------ */
+/* Perkusif tengah: drum tidak boleh hilang dari trek instrumen         */
+/* ------------------------------------------------------------------ */
+
+let seed = 20_240_517;
+const noise = () => {
+  seed = (seed * 1_103_515_245 + 12_345) & 0x7fffffff;
+  return (seed / 0x7fffffff) * 2 - 1;
+};
+
+/** Pukulan berulang; `shape` menerima umur pukulan 0–1 dan indeks sampelnya. */
+function hits(periodSec, decaySec, shape) {
+  const out = new Float32Array(N);
+  const period = Math.round(periodSec * FS);
+  const decay = Math.round(decaySec * FS);
+  for (let start = 0; start < N; start += period) {
+    for (let k = 0; k < decay && start + k < N; k += 1) {
+      out[start + k] += shape(k / decay, start + k);
+    }
+  }
+  return out;
+}
+
+const kick = hits(0.5, 0.16, (u, i) => 0.6 * Math.exp(-u * 9) * Math.sin((2 * Math.PI * 62 * i) / FS));
+const snare = hits(1, 0.12, (u) => 0.3 * Math.exp(-u * 12) * noise());
+const hats = hits(0.25, 0.04, (u) => 0.12 * Math.exp(-u * 30) * noise());
+const drums = add(kick, snare, hats);
+
+const drumSep = separate(
+  add(vocalRef, bassRef, drums, leftInstrumentRef),
+  add(vocalRef, bassRef, drums, rightInstrumentRef),
+  FS,
+);
+
+/** Seberapa besar sebuah komponen tetap hadir, diukur lewat inner product. */
+function componentGain(signal, component) {
+  let num = 0;
+  let den = 0;
+  for (let i = 0; i < signal.length; i += 1) {
+    num += signal[i] * component[i];
+    den += component[i] * component[i];
+  }
+  return Math.abs(num / den);
+}
+
+const drumRetention = componentGain(drumSep.instrumental, drums) / drumSep.gain;
+const drumVocalLeak =
+  componentGain(drumSep.instrumental, vocalRef) / componentGain(drumSep.vocal, vocalRef);
+
+record(
+  'drum tengah',
+  'drum di trek instrumen (retensi)',
+  db(drumRetention),
+  'min',
+  -18,
+  'kick/snare/hat tidak boleh hilang',
+);
+record(
+  'drum tengah',
+  'vokal bocor ke trek instrumen',
+  db(drumVocalLeak),
+  'max',
+  -15,
+  'drum dipulihkan tanpa vokal ikut terbawa',
+);
 
 const width = Math.max(...rows.map((row) => row.scenario.length));
 const metricWidth = Math.max(...rows.map((row) => row.metric.length));
