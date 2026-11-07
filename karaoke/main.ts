@@ -429,6 +429,8 @@ function encodeMp3(stereo: StereoPcm): Blob {
 type AudioChunk = { chunk: EncodedAudioChunk; meta?: EncodedAudioChunkMetadata };
 
 const AVC_CANDIDATES = ['avc1.640028', 'avc1.4d0028', 'avc1.42001f'];
+/** Durasi satu bingkai pada 30 fps, dipakai kalau encoder tidak mengirim durasi. */
+const FRAME_DURATION_US = Math.round(1_000_000 / 30);
 
 /**
  * Encoder tidak pernah memberi konfigurasi H.264 (SPS/PPS). Tanpa itu mp4-muxer
@@ -554,14 +556,29 @@ async function renderMp4(
   /** mp4-muxer perlu `decoderConfig` (avcC); sebagian encoder perangkat tidak mengirimnya. */
   let videoConfigSeen = false;
   let videoConfigBytes = 0;
+  let muxedVideoChunks = 0;
   const encoder = new VideoEncoder({
+    // Exception di callback ini ditelan Chromium. Tanpa try/catch sendiri,
+    // satu chunk yang ditolak muxer membuat seluruh video hilang diam-diam dan
+    // baru terlihat sebagai crash di finalize().
     output: (chunk, meta) => {
-      if (meta?.decoderConfig) {
-        videoConfigSeen = true;
-        const description = meta.decoderConfig.description as { byteLength?: number } | undefined;
-        videoConfigBytes = description?.byteLength ?? 0;
+      try {
+        if (meta?.decoderConfig) {
+          videoConfigSeen = true;
+          const description = meta.decoderConfig.description as { byteLength?: number } | undefined;
+          videoConfigBytes = description?.byteLength ?? 0;
+        }
+        // EncodedVideoChunk.duration boleh null (encoder perangkat sering tidak
+        // mengisinya) sedangkan mp4-muxer menolak durasi non-finite, jadi pakai
+        // durasi bingkai kita sendiri.
+        const bytes = new Uint8Array(chunk.byteLength);
+        chunk.copyTo(bytes);
+        const duration = chunk.duration ?? FRAME_DURATION_US;
+        muxer.addVideoChunkRaw(bytes, chunk.type, chunk.timestamp, duration, meta);
+        muxedVideoChunks += 1;
+      } catch (error) {
+        if (!encoderFailure) encoderFailure = error;
       }
-      muxer.addVideoChunk(chunk, meta);
     },
     error: (error) => {
       encoderFailure = error;
@@ -611,8 +628,8 @@ async function renderMp4(
             // Pesan sebaris dari pustaka tidak memberi petunjuk apa pun, jadi
             // sertakan angka nyatanya: jumlah bingkai, audio, dan ukuran config.
             throw new Error(
-              `Gagal menutup berkas MP4 (${frames} bingkai, ${audioChunks.length} potongan audio, ` +
-                `${videoConfigBytes} byte config encoder): ` +
+              `Gagal menutup berkas MP4 (${frames} bingkai, ${muxedVideoChunks} chunk masuk muxer, ` +
+                `${audioChunks.length} potongan audio, ${videoConfigBytes} byte config encoder): ` +
                 (error instanceof Error ? error.message : String(error)),
             );
           }
