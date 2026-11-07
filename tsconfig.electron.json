@@ -14,5 +14,14 @@
     "isolatedModules": true,
     "types": ["node"]
   },
-  "include": ["electron/main.ts", "electron/ipc.ts", "electron/karaoke.ts"]
+  "include": [
+    "electron/main.ts",
+    "electron/ipc.ts",
+    "electron/karaoke.ts",
+    "electron/demucs.ts",
+    "electron/demucs-dsp.ts",
+    "electron/demucs-model.ts",
+    "electron/demucs-host.ts",
+    "electron/demucs-worker.ts"
+  ]
 }

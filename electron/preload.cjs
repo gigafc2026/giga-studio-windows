@@ -11,6 +11,14 @@ contextBridge.exposeInMainWorld('giga', {
   revealFile: (path) => ipcRenderer.invoke('giga:reveal', path),
   readFile: (path) => ipcRenderer.invoke('giga:read-file', path),
   appInfo: () => ipcRenderer.invoke('giga:app-info'),
+  /** Pemisahan vokal dengan model ONNX di proses utama; progres lewat kanal terpisah. */
+  separateKaraoke: (left, right, sampleRate, onProgress) => {
+    const listener = (_event, update) => onProgress?.(update);
+    ipcRenderer.on('giga:karaoke-separation', listener);
+    return ipcRenderer
+      .invoke('giga:karaoke-separate', { left, right, sampleRate })
+      .finally(() => ipcRenderer.removeListener('giga:karaoke-separation', listener));
+  },
   onOpenPath: (callback) => {
     const listener = (_event, path) => callback(path);
     ipcRenderer.on('giga:open-path', listener);

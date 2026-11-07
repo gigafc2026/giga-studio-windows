@@ -2,6 +2,8 @@ import { app, BrowserWindow, Menu, dialog, ipcMain, shell } from 'electron';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
+import { separateWithModel } from './demucs-host.js';
+
 /**
  * Native menu, IPC handlers and the extension → MIME table.
  *
@@ -106,6 +108,30 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
       return null;
     }
   });
+
+  ipcMain.handle(
+    'giga:karaoke-separate',
+    async (
+      event,
+      payload: { left: Float32Array; right: Float32Array; sampleRate: number },
+    ): Promise<{ ok: boolean; instrumental?: Float32Array; sampleRate?: number; error?: string }> => {
+      const { left, right, sampleRate } = payload ?? ({} as typeof payload);
+      if (!left || !right || !sampleRate) return { ok: false, error: 'Data audio tidak valid.' };
+
+      try {
+        const result = await separateWithModel(left, right, sampleRate, (update) => {
+          if (!event.sender.isDestroyed()) event.sender.send('giga:karaoke-separation', update);
+        });
+        return {
+          ok: true,
+          instrumental: new Float32Array(result.instrumental),
+          sampleRate: result.sampleRate,
+        };
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) };
+      }
+    },
+  );
 
   ipcMain.handle('giga:app-info', () => ({
     version: app.getVersion(),

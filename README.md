@@ -45,15 +45,25 @@ pembatalan, Spasi dan ← → untuk navigasi frame.
 **Karaoke Maker** — jendela terpisah (menu **Berkas → Karaoke Maker…**, `Ctrl+K`): audio
 diekstrak dari MP3/WAV atau dari trek audio sebuah video (MP4/WebM/MOV), lalu di-panning keras:
 kanal **kanan** berisi **audio asli utuh** (vokal + musik, tidak dipotong apa pun), kanal **kiri** berisi
-**instrumen tanpa vokal** — isi samping pada level penuh, ditambah bass (low-pass 110 Hz, Butterworth
-orde-4) dan drum yang dipulihkan dari kanal tengah lewat deteksi transien per pita. Batasannya jujur:
-tanpa model pemisah AI, instrumen harmonik yang di-pan tepat di tengah tidak bisa dibedakan dari vokal,
-jadi tidak ikut muncul di trek instrumen. Hasilnya dirender kembali menjadi **MP4** (video asli + audio karaoke stereo,
+**instrumen tanpa vokal**. Pemisahannya memakai model **htdemucs** (Meta, lisensi MIT) melalui ONNX
+Runtime di proses utama Electron: model 166 MB diunduh sekali ke folder data aplikasi saat pemakaian
+pertama, diverifikasi SHA-256, lalu berjalan sepenuhnya offline — audio tidak pernah dikirim keluar.
+Model ini untuk pemakaian pribadi non-komersial.
+
+Kalau model belum ada dan unduhannya gagal (mis. tanpa internet), aplikasi otomatis kembali ke
+pemisahan cepat tanpa model: isi samping pada level penuh, ditambah bass (low-pass 110 Hz, Butterworth
+orde-4) dan drum yang dipulihkan dari kanal tengah. Jalur cadangan itu punya batasan bawaan — instrumen
+harmonik yang di-pan tepat di tengah tidak bisa dibedakan dari vokal, jadi tidak ikut muncul. Hasilnya dirender kembali menjadi **MP4** (video asli + audio karaoke stereo,
 H.264/AAC) bila sumbernya video, atau **MP3 192 kbps stereo** bila sumbernya audio.
 Pratinjau memutar hasil stereo sebelum diekspor; tombol per trek memutar masing-masing kanal terpisah.
 
-Karena tidak memakai model AI, pemisahannya paling baik untuk rekaman stereo yang vokalnya di tengah;
-berkas mono kehilangan semua isi samping sehingga instrumennya hanya berisi drum dan bass.
+Jalur model bekerja untuk berkas stereo maupun mono (model menerima campuran apa adanya). Jalur cadangan
+tanpa model hanya bagus untuk rekaman stereo yang vokalnya di tengah; berkas mono kehilangan semua isi
+samping sehingga instrumennya hanya berisi drum dan bass.
+
+Model dicari di `%APPDATA%/Giga Studio/models/htdemucs_fp16weights.onnx`; set `GIGA_DEMUCS_MODEL` ke
+path lain untuk memakai salinan lokal saat pengembangan. Pemisahan berjalan di worker thread terpisah,
+jadi jendela tetap responsif; progres unduhan dan pemrosesan tampil di panel **Sumber**.
 Perekaman MP4 mengikuti durasi video karena bingkai diambil dari pemutaran sungguhan.
 
 Batas berkas: gambar 60 MB, video 500 MB, audio 50 MB.
@@ -97,7 +107,7 @@ Hasil: `release/giga-studio-1.3.0-setup.exe`. Jalankan di Windows (atau runner W
 
 ```
 electron/main.ts        window, menu, protokol app://, IPC simpan berkas
-electron/preload.cjs    contextBridge: saveFile, revealFile, readFile, appInfo
+electron/preload.cjs    contextBridge: saveFile, revealFile, readFile, appInfo, separateKaraoke
 overrides/save.ts       ekspor: dialog native (Electron) → share sheet (Android) → unduhan (web)
 overrides/electron.d.ts tipe window.giga
 scripts/sync-renderer.mjs  salin renderer dari giga-studio-android

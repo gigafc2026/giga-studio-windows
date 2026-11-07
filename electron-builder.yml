@@ -11,9 +11,13 @@ files:
   - electron-dist/**/*
   - electron/preload.cjs
   - karaoke-dist/**/*
+  - node_modules/onnxruntime-node/**/*
   - package.json
 
 asar: true
+# ONNX Runtime memuat biner .node saat runtime; harus di luar arsip asar.
+asarUnpack:
+  - node_modules/onnxruntime-node/**/*
 compression: normal
 
 win:

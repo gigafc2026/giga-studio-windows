@@ -1,6 +1,12 @@
 import { Mp3Encoder } from '@breezystack/lamejs';
 import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
-import { separate, toKaraokeStereo, type Separation, type StereoPcm } from './separate';
+import {
+  separate,
+  toKaraokeStereo,
+  type Pcm,
+  type Separation,
+  type StereoPcm,
+} from './separate';
 
 /**
  * Jendela Karaoke Maker.
@@ -263,6 +269,73 @@ function releaseLoaded(): void {
   setProgress(null);
 }
 
+/** Resample linear; hanya dipakai kalau laju sumber berbeda dari laju model. */
+function resampleLinear(input: Float32Array, from: number, to: number): Pcm {
+  if (from === to || input.length === 0) return input as Pcm;
+  const ratio = to / from;
+  const length = Math.max(1, Math.round(input.length * ratio));
+  const out = new Float32Array(length);
+  for (let i = 0; i < length; i += 1) {
+    const position = i / ratio;
+    const index = Math.floor(position);
+    const fraction = position - index;
+    const current = input[index] ?? 0;
+    const next = input[index + 1] ?? current;
+    out[i] = current + (next - current) * fraction;
+  }
+  return out;
+}
+
+/**
+ * Pisahkan memakai model htdemucs ONNX di proses utama Electron.
+ *
+ * `null` berarti jendela tidak punya jembatan desktop (mis. halaman dibuka di
+ * browser biasa); pemanggil lalu memakai pemisahan cepat tanpa model.
+ */
+async function separateWithModel(
+  left: Float32Array,
+  right: Float32Array,
+  sampleRate: number,
+): Promise<Separation | null> {
+  const bridge = window.giga;
+  if (!bridge?.separateKaraoke) return null;
+
+  setProgress(0);
+  const result = await bridge.separateKaraoke(left, right, sampleRate, (update) => {
+    setProgress(update.total > 0 ? update.done / update.total : 0);
+    setStatus(
+      update.phase === 'download'
+        ? `Mengunduh model AI ${formatSize(update.done)} dari ${formatSize(update.total)}…`
+        : `Memisahkan vokal dengan model AI · segmen ${update.done}/${update.total}…`,
+    );
+  });
+  setProgress(null);
+
+  if (!result.ok) throw new Error(result.error ?? 'Model AI gagal dijalankan.');
+  if (!result.instrumental) throw new Error('Model AI tidak mengembalikan instrumen.');
+
+  const instrumentRate = result.sampleRate ?? sampleRate;
+  const instrumental = resampleLinear(new Float32Array(result.instrumental), instrumentRate, sampleRate);
+  const length = Math.min(instrumental.length, left.length);
+  const vocal = new Float32Array(length);
+  for (let i = 0; i < length; i += 1) vocal[i] = (left[i] + right[i]) / 2;
+
+  let peak = 0;
+  for (let i = 0; i < length; i += 1) {
+    const magnitude = Math.max(Math.abs(vocal[i]), Math.abs(instrumental[i]));
+    if (magnitude > peak) peak = magnitude;
+  }
+  const gain = peak > 1 ? 1 / peak : 1;
+  if (gain < 1) {
+    for (let i = 0; i < length; i += 1) {
+      vocal[i] *= gain;
+      instrumental[i] *= gain;
+    }
+  }
+
+  return { sampleRate, length, vocal, instrumental, peak, gain };
+}
+
 async function loadFile(file: File): Promise<void> {
   releaseLoaded();
   setAlert('');
@@ -334,10 +407,30 @@ async function loadFile(file: File): Promise<void> {
     setStep('split', 'run');
     const left = buffer.getChannelData(0);
     const right = buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : left;
-    const separation = separate(left, right, buffer.sampleRate);
-    setStep('split', 'done', 'vokal + instrumen');
 
-    if (buffer.numberOfChannels < 2) {
+    let separation: Separation;
+    let usedModel = false;
+    try {
+      const modeled = await separateWithModel(left, right, buffer.sampleRate);
+      if (modeled) {
+        separation = modeled;
+        usedModel = true;
+        setStep('split', 'done', 'model AI · instrumen');
+      } else {
+        separation = separate(left, right, buffer.sampleRate);
+        setStep('split', 'done', 'cepat · tanpa model');
+      }
+    } catch (error) {
+      separation = separate(left, right, buffer.sampleRate);
+      setStep('split', 'done', 'cepat · tanpa model');
+      setAlert(
+        `Model AI tidak bisa dipakai: ${error instanceof Error ? error.message : error} ` +
+          'Pemisahan cepat tanpa model dipakai sebagai gantinya.',
+      );
+    }
+    setStatus('');
+
+    if (!usedModel && buffer.numberOfChannels < 2) {
       setAlert(
         'Berkas ini mono, jadi tidak ada isi samping yang bisa dipakai. Instrumen hanya bisa ' +
           'mempertahankan drum dan bass; sisanya tidak bisa dipisah. Pakai rekaman stereo untuk ' +
