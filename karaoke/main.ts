@@ -430,6 +430,18 @@ type AudioChunk = { chunk: EncodedAudioChunk; meta?: EncodedAudioChunkMetadata }
 
 const AVC_CANDIDATES = ['avc1.640028', 'avc1.4d0028', 'avc1.42001f'];
 
+/**
+ * Encoder tidak pernah memberi konfigurasi H.264 (SPS/PPS). Tanpa itu mp4-muxer
+ * gagal jauh di dalam `finalize()` dengan pesan yang tidak berguna
+ * ("Cannot read properties of null (reading 'colorSpace')").
+ */
+class MissingVideoConfigError extends Error {
+  constructor(message = 'Encoder H.264 tidak memberi konfigurasi dekoder (SPS/PPS).') {
+    super(message);
+    this.name = 'MissingVideoConfigError';
+  }
+}
+
 /** AAC dari PCM karaoke, seluruhnya di muka sebelum perekaman video dimulai. */
 async function encodeAac(stereo: StereoPcm): Promise<AudioChunk[]> {
   const chunks: AudioChunk[] = [];
@@ -508,6 +520,7 @@ async function renderMp4(
   data: Loaded,
   onProgress: (fraction: number) => void,
   signal: AbortSignal,
+  hardwareAcceleration: NonNullable<VideoEncoderConfig['hardwareAcceleration']>,
 ): Promise<Blob> {
   if (!Number.isFinite(video.duration) || video.duration <= 0) {
     throw new Error('Durasi video tidak terbaca, jadi MP4 tidak bisa dirender.');
@@ -524,7 +537,10 @@ async function renderMp4(
   if (!board) throw new Error('Kanvas 2D tidak tersedia.');
 
   const audioChunks = await encodeAac(data.stereo);
-  const config = await pickAvcConfig(width, height, 30);
+  const config: VideoEncoderConfig = {
+    ...(await pickAvcConfig(width, height, 30)),
+    hardwareAcceleration,
+  };
 
   const target = new ArrayBufferTarget();
   const muxer = new Muxer({
@@ -535,8 +551,18 @@ async function renderMp4(
   });
 
   let encoderFailure: unknown = null;
+  /** mp4-muxer perlu `decoderConfig` (avcC); sebagian encoder perangkat tidak mengirimnya. */
+  let videoConfigSeen = false;
+  let videoConfigBytes = 0;
   const encoder = new VideoEncoder({
-    output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
+    output: (chunk, meta) => {
+      if (meta?.decoderConfig) {
+        videoConfigSeen = true;
+        const description = meta.decoderConfig.description as { byteLength?: number } | undefined;
+        videoConfigBytes = description?.byteLength ?? 0;
+      }
+      muxer.addVideoChunk(chunk, meta);
+    },
     error: (error) => {
       encoderFailure = error;
     },
@@ -578,6 +604,7 @@ async function renderMp4(
           await encoder.flush();
           if (encoderFailure) throw encoderFailure;
           flushAudio(Number.POSITIVE_INFINITY);
+          if (!videoConfigSeen || videoConfigBytes === 0) throw new MissingVideoConfigError();
           muxer.finalize();
           resolve();
         } catch (error) {
@@ -630,6 +657,26 @@ async function renderMp4(
   return new Blob([target.buffer], { type: 'video/mp4' });
 }
 
+/**
+ * Encoder H.264 berbasis perangkat (Media Foundation di Windows) kadang tidak
+ * menyertakan SPS/PPS pada chunk yang dikeluarkannya. Encoder perangkat lunak
+ * selalu menyertakannya, jadi rekam ulang sekali sebelum menyerah.
+ */
+async function renderMp4WithRetry(
+  data: Loaded,
+  onProgress: (fraction: number) => void,
+  signal: AbortSignal,
+): Promise<Blob> {
+  try {
+    return await renderMp4(data, onProgress, signal, 'no-preference');
+  } catch (error) {
+    if (!(error instanceof MissingVideoConfigError) || signal.aborted) throw error;
+    onProgress(0);
+    setStatus('Encoder perangkat tidak memberi konfigurasi H.264; mengulang dengan encoder perangkat lunak…');
+    return await renderMp4(data, onProgress, signal, 'prefer-software');
+  }
+}
+
 /* ------------------------------------------------------------------ */
 /* Ekspor                                                              */
 /* ------------------------------------------------------------------ */
@@ -653,7 +700,7 @@ async function runExport(): Promise<void> {
     let filename: string;
 
     if (data.kind === 'video') {
-      blob = await renderMp4(
+      blob = await renderMp4WithRetry(
         data,
         (fraction) => {
           setProgress(fraction);
