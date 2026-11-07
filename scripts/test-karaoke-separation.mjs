@@ -3,10 +3,9 @@
  * Uji objektif hasil `separate()` di karaoke/separate.ts.
  *
  * Sinyalnya disintesis, jadi jawabannya diketahui persis: vokal di tengah,
- * bass/kick di tengah, dan instrumen tersebar ke samping. Pemisahan bekerja di
- * domain frekuensi (STFT + HPSS), jadi yang diuji adalah hasil akhirnya: vokal
- * harmonik tengah hilang dari trek instrumen, sedangkan drum, bass, dan isi
- * samping tetap utuh. Setiap komponen lalu diukur dengan DFT satu bin
+ * bass/kick di tengah, dan instrumen tersebar ke samping. Yang diuji adalah hasil
+ * akhirnya: vokal harmonik tengah tidak ikut ke trek instrumen, sedangkan drum,
+ * bass, dan isi samping tetap utuh. Setiap komponen lalu diukur dengan DFT satu bin
  * pada frekuensinya, sehingga kebocoran antar-trek bisa dinyatakan dalam dB
  * dan tidak bergantung pada selera mendengarkan.
  *

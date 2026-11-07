@@ -10,8 +10,8 @@ import { separate, toKaraokeStereo, type Separation, type StereoPcm } from './se
  *  1. Audio diekstrak dari berkas sumber. Untuk video, Chromium yang mengambil
  *     trek audionya; untuk MP3/WAV seluruh berkas didekode. Semua lewat
  *     `decodeAudioData`, jadi hasilnya PCM 44,1 kHz stereo di memori.
- *  2. PCM itu dipisah oleh `separate()`: instrumen (spektrogram tanpa bagian
- *     harmonik tengah, ditambah isi samping) dan audio penuh (mid apa adanya).
+ *  2. PCM itu dipisah oleh `separate()`: audio penuh (mid apa adanya) dan
+ *     instrumen (isi samping + bass + drum yang dipulihkan dari tengah).
  *  3. Panning keras: instrumen → kanal kiri, audio penuh → kanal kanan.
  *  4. Hasilnya dirender kembali: MP3 bila sumbernya audio, MP4 (video asli +
  *     audio karaoke stereo) bila sumbernya video.

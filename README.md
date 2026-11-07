@@ -45,12 +45,10 @@ pembatalan, Spasi dan ← → untuk navigasi frame.
 **Karaoke Maker** — jendela terpisah (menu **Berkas → Karaoke Maker…**, `Ctrl+K`): audio
 diekstrak dari MP3/WAV atau dari trek audio sebuah video (MP4/WebM/MOV), lalu di-panning keras:
 kanal **kanan** berisi **audio asli utuh** (vokal + musik, tidak dipotong apa pun), kanal **kiri** berisi
-**instrumen tanpa vokal**. Pemisahannya bekerja di domain frekuensi (STFT 2048, jendela Hann): isi tengah
-diurai menjadi bagian harmonik (vokal, dinyatakan sebagai median sepanjang waktu) dan bagian perkusif
-(drum, median sepanjang frekuensi). Hanya bagian harmonik tengah yang dibuang, ditambah isi samping pada
-level penuh — jadi drum, bass, dan instrumen yang di-pan tidak ikut hilang. Batasannya jujur: instrumen
-harmonik yang di-pan tepat di tengah tidak bisa dibedakan dari vokal tanpa model pemisah AI, jadi ikut
-teredam dan sisa vokal kecil masih mungkin terdengar. Hasilnya dirender kembali menjadi **MP4** (video asli + audio karaoke stereo,
+**instrumen tanpa vokal** — isi samping pada level penuh, ditambah bass (low-pass 110 Hz, Butterworth
+orde-4) dan drum yang dipulihkan dari kanal tengah lewat deteksi transien per pita. Batasannya jujur:
+tanpa model pemisah AI, instrumen harmonik yang di-pan tepat di tengah tidak bisa dibedakan dari vokal,
+jadi tidak ikut muncul di trek instrumen. Hasilnya dirender kembali menjadi **MP4** (video asli + audio karaoke stereo,
 H.264/AAC) bila sumbernya video, atau **MP3 192 kbps stereo** bila sumbernya audio.
 Pratinjau memutar hasil stereo sebelum diekspor; tombol per trek memutar masing-masing kanal terpisah.
 
