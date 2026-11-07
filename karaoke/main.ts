@@ -605,7 +605,17 @@ async function renderMp4(
           if (encoderFailure) throw encoderFailure;
           flushAudio(Number.POSITIVE_INFINITY);
           if (!videoConfigSeen || videoConfigBytes === 0) throw new MissingVideoConfigError();
-          muxer.finalize();
+          try {
+            muxer.finalize();
+          } catch (error) {
+            // Pesan sebaris dari pustaka tidak memberi petunjuk apa pun, jadi
+            // sertakan angka nyatanya: jumlah bingkai, audio, dan ukuran config.
+            throw new Error(
+              `Gagal menutup berkas MP4 (${frames} bingkai, ${audioChunks.length} potongan audio, ` +
+                `${videoConfigBytes} byte config encoder): ` +
+                (error instanceof Error ? error.message : String(error)),
+            );
+          }
           resolve();
         } catch (error) {
           reject(error);
