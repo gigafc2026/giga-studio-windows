@@ -12,4 +12,4 @@ release
 # Renderer is synced from giga-studio-android (npm run sync), never committed here.
 src/
 public/
-index.html
+/index.html

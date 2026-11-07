@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ws: http://127.0.0.1:5174"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Karaoke Maker</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div>
+        <h1>Karaoke Maker</h1>
+        <p class="muted">
+          Ekstrak audio, pisahkan vokal &amp; instrumen, lalu panning vokal ke kiri dan instrumen ke
+          kanan.
+        </p>
+      </div>
+      <div class="row">
+        <button id="pick" type="button">Pilih berkas</button>
+        <input
+          id="file"
+          class="hidden"
+          type="file"
+          accept="audio/*,video/*,.mp3,.wav,.mp4,.webm,.mov,.m4v"
+        />
+      </div>
+    </header>
+
+    <p id="alert" class="alert hidden" role="status"></p>
+
+    <section id="drop" class="drop card">
+      <p class="muted">
+        Tarik berkas <strong>audio</strong> (MP3/WAV) atau <strong>video</strong> (MP4/WebM/MOV) ke
+        sini, atau pakai tombol <strong>Pilih berkas</strong>.
+      </p>
+    </section>
+
+    <main class="layout">
+      <section class="card">
+        <h2>Sumber</h2>
+        <div id="source" class="muted">Belum ada berkas.</div>
+        <video id="video" class="preview hidden" playsinline muted></video>
+
+        <ol class="steps">
+          <li id="step-audio"><span class="tag">1</span> Ekstrak audio <em id="state-audio">menunggu</em></li>
+          <li id="step-split">
+            <span class="tag">2</span> Pisahkan vokal &amp; instrumen <em id="state-split">menunggu</em>
+          </li>
+          <li id="step-pan">
+            <span class="tag">3</span> Panning vokal L / instrumen R <em id="state-pan">menunggu</em>
+          </li>
+          <li id="step-render"><span class="tag">4</span> Render hasil <em id="state-render">menunggu</em></li>
+        </ol>
+
+        <div class="row">
+          <button id="play" class="ghost" type="button" disabled>Putar pratinjau</button>
+          <span class="muted" id="play-time">0:00</span>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Trek hasil</h2>
+        <div class="stem">
+          <div class="stem-head">
+            <strong>Vokal</strong>
+            <span class="badge">pan · kiri</span>
+          </div>
+          <canvas id="wave-vocal" height="64"></canvas>
+        </div>
+        <div class="stem">
+          <div class="stem-head">
+            <strong>Instrumen</strong>
+            <span class="badge">pan · kanan</span>
+          </div>
+          <canvas id="wave-inst" height="64"></canvas>
+        </div>
+        <p class="muted">
+          Keluaran stereo: vokal hanya di kanal kiri, instrumen hanya di kanal kanan.
+        </p>
+
+        <div class="row export-row">
+          <button id="export" type="button" disabled>Ekspor</button>
+          <button id="cancel" class="ghost hidden" type="button">Batalkan</button>
+          <span class="muted" id="export-hint">Pilih berkas dulu.</span>
+        </div>
+
+        <div id="progress-wrap" class="progress hidden">
+          <div id="progress-bar" class="bar"></div>
+        </div>
+
+        <p class="muted status" id="status" aria-live="polite"></p>
+      </section>
+    </main>
+
+    <script type="module" src="main.ts"></script>
+  </body>
+</html>
