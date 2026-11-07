@@ -2,8 +2,8 @@ import { app, BrowserWindow, net, protocol, screen, shell } from 'electron';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { openMasterWindow, registerFamily } from './family.js';
 import { MIME, buildMenu, registerIpc } from './ipc.js';
+import { openKaraokeWindow } from './karaoke.js';
 
 /**
  * Main process: window lifecycle, window-state persistence and the `app://`
@@ -20,7 +20,7 @@ import { MIME, buildMenu, registerIpc } from './ipc.js';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.join(here, '..');
 const distDir = path.join(rootDir, 'dist');
-const masterDir = path.join(rootDir, 'master');
+const karaokeDir = path.join(rootDir, 'karaoke-dist');
 const preloadPath = path.join(rootDir, 'electron', 'preload.cjs');
 const devUrl = process.env.GIGA_DEV_URL;
 const isDev = Boolean(devUrl);
@@ -166,11 +166,13 @@ function registerAppProtocol(): void {
     const relative = decodeURIComponent(new URL(request.url).pathname).replace(/^\/+/, '');
     const target = path.normalize(path.join(distDir, relative || 'index.html'));
 
-    // Jendela "Pemantauan Keluarga" tinggal di master/, di luar dist/, supaya
-    // `npm run sync` (yang menimpa dist/ dan src/) tidak pernah menghapusnya.
-    if (relative.startsWith('master/')) {
-      const file = path.normalize(path.join(masterDir, relative.slice('master/'.length)));
-      if (file.startsWith(masterDir)) {
+    // Karaoke Maker punya build Vite sendiri di karaoke-dist/, di luar dist/
+    // supaya `npm run sync` tidak menghapusnya.
+    if (relative.startsWith('karaoke/')) {
+      const file = path.normalize(
+        path.join(karaokeDir, relative.slice('karaoke/'.length) || 'index.html'),
+      );
+      if (file.startsWith(karaokeDir)) {
         try {
           const data = await fs.readFile(file);
           return new Response(data, {
@@ -290,8 +292,7 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(async () => {
     registerAppProtocol();
     registerIpc(getWindow);
-    registerFamily();
-    buildMenu(getWindow, isDev, openMasterWindow);
+    buildMenu(getWindow, isDev, openKaraokeWindow);
     await createWindow();
 
     app.on('activate', () => {

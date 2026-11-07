@@ -1,0 +1,736 @@
+import { Mp3Encoder } from '@breezystack/lamejs';
+import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
+import { separate, toKaraokeStereo, type Separation, type StereoPcm } from './separate';
+
+/**
+ * Jendela Karaoke Maker.
+ *
+ * Alur lengkapnya, sesuai urutan di panel "Sumber":
+ *
+ *  1. Audio diekstrak dari berkas sumber. Untuk video, Chromium yang mengambil
+ *     trek audionya; untuk MP3/WAV seluruh berkas didekode. Semua lewat
+ *     `decodeAudioData`, jadi hasilnya PCM 44,1 kHz stereo di memori.
+ *  2. PCM itu dipisah menjadi vokal (kanal tengah) dan instrumen (kanal samping
+ *     + bass) oleh `separate()`.
+ *  3. Panning keras: vokal → kanal kiri, instrumen → kanal kanan.
+ *  4. Hasilnya dirender kembali: MP3 bila sumbernya audio, MP4 (video asli +
+ *     audio karaoke stereo) bila sumbernya video.
+ *
+ * Tidak ada berkas yang dikirim keluar. Ekspor memakai dialog "Simpan sebagai"
+ * desktop lewat `window.giga`, sama seperti mode lain di Giga Studio.
+ */
+
+type MediaKind = 'audio' | 'video';
+type StepName = 'audio' | 'split' | 'pan' | 'render';
+type StepState = 'wait' | 'run' | 'done' | 'fail';
+
+type Loaded = {
+  file: File;
+  kind: MediaKind;
+  url: string;
+  sampleRate: number;
+  length: number;
+  duration: number;
+  separation: Separation;
+  stereo: StereoPcm;
+};
+
+/** Batas yang sama dengan mode audio/video Giga Studio. */
+const LIMITS: Record<MediaKind, number> = { audio: 50 * 1024 * 1024, video: 500 * 1024 * 1024 };
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
+
+const pickButton = $<HTMLButtonElement>('pick');
+const fileInput = $<HTMLInputElement>('file');
+const dropZone = $('drop');
+const alertBox = $('alert');
+const sourceBox = $('source');
+const video = $<HTMLVideoElement>('video');
+const playButton = $<HTMLButtonElement>('play');
+const playTime = $('play-time');
+const exportButton = $<HTMLButtonElement>('export');
+const cancelButton = $<HTMLButtonElement>('cancel');
+const exportHint = $('export-hint');
+const progressWrap = $('progress-wrap');
+const progressBar = $('progress-bar');
+const statusBox = $('status');
+const waveVocal = $<HTMLCanvasElement>('wave-vocal');
+const waveInst = $<HTMLCanvasElement>('wave-inst');
+
+let audioContext: AudioContext | null = null;
+let loaded: Loaded | null = null;
+let preview: { node: AudioBufferSourceNode; startedAt: number } | null = null;
+let previewTimer = 0;
+let renderAbort: AbortController | null = null;
+
+/* ------------------------------------------------------------------ */
+/* UI helpers                                                          */
+/* ------------------------------------------------------------------ */
+
+function formatSize(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+function formatTime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
+  const total = Math.floor(seconds);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+}
+
+function setAlert(message: string, tone: 'warn' | 'error' = 'warn'): void {
+  if (!message) {
+    alertBox.classList.add('hidden');
+    alertBox.textContent = '';
+    return;
+  }
+  alertBox.textContent = message;
+  alertBox.classList.toggle('error', tone === 'error');
+  alertBox.classList.remove('hidden');
+}
+
+function setStatus(message: string): void {
+  statusBox.textContent = message;
+}
+
+function setStep(step: StepName, state: StepState, note = ''): void {
+  const item = $(`step-${step}`);
+  const label = $(`state-${step}`);
+  item.classList.remove('wait', 'run', 'done', 'fail');
+  item.classList.add(state);
+  label.textContent = note || { wait: 'menunggu', run: 'berjalan…', done: 'selesai', fail: 'gagal' }[state];
+}
+
+function resetSteps(): void {
+  for (const step of ['audio', 'split', 'pan', 'render'] as const) setStep(step, 'wait');
+}
+
+function setProgress(fraction: number | null): void {
+  if (fraction === null) {
+    progressWrap.classList.add('hidden');
+    progressBar.style.width = '0%';
+    return;
+  }
+  progressWrap.classList.remove('hidden');
+  progressBar.style.width = `${Math.round(Math.min(1, Math.max(0, fraction)) * 100)}%`;
+}
+
+function setBusy(busy: boolean): void {
+  pickButton.disabled = busy;
+  playButton.disabled = busy || !loaded;
+  exportButton.disabled = busy || !loaded;
+  cancelButton.classList.toggle('hidden', !busy || !loaded || loaded.kind !== 'video');
+}
+
+const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+
+/** Gambar bentuk gelombang dari PCM supaya pemisahannya bisa dilihat sekilas. */
+function drawWave(canvas: HTMLCanvasElement, data: Float32Array): void {
+  const ratio = window.devicePixelRatio || 1;
+  const width = Math.max(120, canvas.clientWidth || 520);
+  const height = 64;
+  canvas.width = Math.floor(width * ratio);
+  canvas.height = Math.floor(height * ratio);
+
+  const board = canvas.getContext('2d');
+  if (!board) return;
+  board.scale(ratio, ratio);
+  board.clearRect(0, 0, width, height);
+
+  const middle = height / 2;
+  board.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+  board.beginPath();
+  board.moveTo(0, middle);
+  board.lineTo(width, middle);
+  board.stroke();
+
+  const bars = Math.max(24, Math.floor(width / 3));
+  const bucket = Math.max(1, Math.floor(data.length / bars));
+  const stride = Math.max(1, Math.floor(bucket / 24));
+  board.fillStyle = canvas === waveVocal ? '#8b7bff' : '#4ade80';
+
+  for (let i = 0; i < bars; i += 1) {
+    const start = i * bucket;
+    let peak = 0;
+    for (let j = start; j < start + bucket && j < data.length; j += stride) {
+      const value = Math.abs(data[j]);
+      if (value > peak) peak = value;
+    }
+    const bar = Math.max(1, Math.min(middle, peak * middle * 0.94));
+    board.fillRect(i * 3, middle - bar, 2, bar * 2);
+  }
+}
+
+function clearWaves(): void {
+  for (const canvas of [waveVocal, waveInst]) {
+    const board = canvas.getContext('2d');
+    board?.clearRect(0, 0, canvas.width, canvas.height);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Preview                                                             */
+/* ------------------------------------------------------------------ */
+
+function stopPreview(): void {
+  if (preview) {
+    try {
+      preview.node.stop();
+    } catch {
+      // Sudah berhenti.
+    }
+    preview.node.disconnect();
+    preview = null;
+  }
+  cancelAnimationFrame(previewTimer);
+  playButton.textContent = 'Putar pratinjau';
+}
+
+function startPreview(): void {
+  if (!loaded || !audioContext) return;
+  stopPreview();
+
+  const buffer = audioContext.createBuffer(2, loaded.length, loaded.sampleRate);
+  buffer.copyToChannel(loaded.stereo.left, 0);
+  buffer.copyToChannel(loaded.stereo.right, 1);
+
+  const node = audioContext.createBufferSource();
+  node.buffer = buffer;
+  node.connect(audioContext.destination);
+  node.onended = () => {
+    if (preview?.node === node) stopPreview();
+  };
+  node.start();
+  preview = { node, startedAt: audioContext.currentTime };
+  playButton.textContent = 'Hentikan pratinjau';
+
+  const tick = () => {
+    if (!preview || !audioContext) return;
+    playTime.textContent = formatTime(audioContext.currentTime - preview.startedAt);
+    previewTimer = requestAnimationFrame(tick);
+  };
+  tick();
+}
+
+/* ------------------------------------------------------------------ */
+/* Load + analyse                                                      */
+/* ------------------------------------------------------------------ */
+
+function kindOf(file: File): MediaKind {
+  if (file.type.startsWith('video/')) return 'video';
+  if (file.type.startsWith('audio/')) return 'audio';
+  return /\.(mp4|m4v|webm|mov|mkv|avi)$/i.test(file.name) ? 'video' : 'audio';
+}
+
+function baseName(name: string): string {
+  return name.replace(/\.[^.]+$/, '') || 'hasil';
+}
+
+function releaseLoaded(): void {
+  stopPreview();
+  if (loaded) URL.revokeObjectURL(loaded.url);
+  loaded = null;
+  video.pause();
+  video.removeAttribute('src');
+  video.load();
+  video.classList.add('hidden');
+  clearWaves();
+  playTime.textContent = '0:00';
+  setProgress(null);
+}
+
+async function loadFile(file: File): Promise<void> {
+  releaseLoaded();
+  setAlert('');
+  setStatus('');
+  resetSteps();
+  setBusy(true);
+  sourceBox.innerHTML = '';
+
+  const kind = kindOf(file);
+  const limit = LIMITS[kind];
+  if (file.size > limit) {
+    setStep('audio', 'fail');
+    setAlert(
+      `Berkas ${formatSize(file.size)} melebihi batas ${kind === 'video' ? '500 MB' : '50 MB'}.`,
+      'error',
+    );
+    setBusy(false);
+    return;
+  }
+
+  const title = document.createElement('strong');
+  title.textContent = file.name;
+  const meta = document.createElement('span');
+  meta.className = 'muted';
+  meta.textContent = `${kind === 'video' ? 'Video' : 'Audio'} · ${formatSize(file.size)}`;
+  sourceBox.append(title, meta);
+
+  const url = URL.createObjectURL(file);
+  let context = audioContext;
+  try {
+    context ??= new AudioContext({ sampleRate: 44_100 });
+    audioContext = context;
+    if (context.state === 'suspended') await context.resume();
+  } catch (error) {
+    setAlert(
+      `Perangkat audio tidak bisa dibuka: ${error instanceof Error ? error.message : error}`,
+      'error',
+    );
+    URL.revokeObjectURL(url);
+    setBusy(false);
+    return;
+  }
+
+  try {
+    setStep('audio', 'run');
+    const bytes = await file.arrayBuffer();
+    let buffer: AudioBuffer;
+    try {
+      buffer = await context.decodeAudioData(bytes);
+    } catch {
+      throw new Error(
+        kind === 'video'
+          ? 'Trek audio video ini tidak bisa diekstrak. Pastikan videonya punya audio (MP4/WebM/MOV dengan AAC atau Opus).'
+          : 'Audio tidak bisa didekode. Format yang didukung: MP3 dan WAV.',
+      );
+    }
+    setStep('audio', 'done', `${formatTime(buffer.duration)} · ${buffer.sampleRate / 1000} kHz`);
+
+    if (kind === 'video') {
+      video.src = url;
+      video.classList.remove('hidden');
+      await new Promise<void>((resolve, reject) => {
+        video.onloadedmetadata = () => resolve();
+        video.onerror = () => reject(new Error('Video tidak bisa dibuka di jendela ini.'));
+      });
+      video.currentTime = 0;
+    }
+
+    setStep('split', 'run');
+    const left = buffer.getChannelData(0);
+    const right = buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : left;
+    const separation = separate(left, right, buffer.sampleRate);
+    setStep('split', 'done', 'vokal + instrumen');
+
+    if (buffer.numberOfChannels < 2) {
+      setAlert(
+        'Berkas ini mono, jadi tidak ada kanal tengah yang bisa dipisah. Trek vokal akan berisi ' +
+          'seluruh lagu dan instrumen hanya menyisakan bass. Pakai rekaman stereo untuk hasil karaoke.',
+      );
+    }
+
+    setStep('pan', 'run');
+    const stereo = toKaraokeStereo(separation);
+    setStep('pan', 'done', 'kiri · kanan');
+
+    setStep('render', 'wait', 'siap');
+    drawWave(waveVocal, stereo.left);
+    drawWave(waveInst, stereo.right);
+
+    loaded = {
+      file,
+      kind,
+      url,
+      sampleRate: stereo.sampleRate,
+      length: stereo.left.length,
+      duration: buffer.duration,
+      separation,
+      stereo,
+    };
+
+    if (separation.gain < 1) {
+      setStatus(`Level diturunkan ${(20 * Math.log10(separation.gain)).toFixed(1)} dB agar tidak clipping.`);
+    }
+
+    exportHint.textContent =
+      kind === 'video' ? 'Hasil: MP4 (video asli + audio karaoke stereo).' : 'Hasil: MP3 192 kbps stereo.';
+    exportButton.textContent = kind === 'video' ? 'Ekspor .mp4' : 'Ekspor .mp3';
+    playButton.disabled = false;
+    exportButton.disabled = false;
+  } catch (error) {
+    URL.revokeObjectURL(url);
+    setAlert(error instanceof Error ? error.message : String(error), 'error');
+    for (const step of ['audio', 'split', 'pan'] as const) {
+      if ($(`step-${step}`).classList.contains('run')) setStep(step, 'fail');
+    }
+  } finally {
+    setBusy(false);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Save                                                                */
+/* ------------------------------------------------------------------ */
+
+async function save(blob: Blob, filename: string): Promise<void> {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+
+  if (window.giga) {
+    const result = await window.giga.saveFile(filename, blob.type, bytes);
+    if (result.error) throw new Error(result.error);
+    if (!result.saved) {
+      setStatus('Ekspor dibatalkan.');
+      return;
+    }
+    setStatus(`Tersimpan: ${result.path ?? filename}`);
+    return;
+  }
+
+  // Tanpa shell desktop (mis. halaman dibuka di browser) tetap bisa diunduh.
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  setStatus(`Diunduh sebagai ${filename}.`);
+}
+
+/* ------------------------------------------------------------------ */
+/* MP3 (sumber audio)                                                  */
+/* ------------------------------------------------------------------ */
+
+function toInt16(input: Float32Array): Int16Array {
+  const out = new Int16Array(input.length);
+  for (let i = 0; i < input.length; i += 1) {
+    const value = Math.max(-1, Math.min(1, input[i]));
+    out[i] = value < 0 ? value * 0x8000 : value * 0x7fff;
+  }
+  return out;
+}
+
+function encodeMp3(stereo: StereoPcm): Blob {
+  const encoder = new Mp3Encoder(2, stereo.sampleRate, 192);
+  const left = toInt16(stereo.left);
+  const right = toInt16(stereo.right);
+  const block = 1152 * 16;
+  const parts: BlobPart[] = [];
+
+  for (let offset = 0; offset < left.length; offset += block) {
+    const chunkLeft = left.subarray(offset, offset + block);
+    const chunkRight = right.subarray(offset, offset + block);
+    const encoded = encoder.encodeBuffer(chunkLeft, chunkRight);
+    // lamejs mengetik hasilnya sebagai Uint8Array<ArrayBufferLike>; isinya tetap
+    // byte MP3 biasa, jadi aman dijadikan bagian Blob.
+    if (encoded.length > 0) parts.push(encoded as unknown as BlobPart);
+  }
+
+  const tail = encoder.flush();
+  if (tail.length > 0) parts.push(tail as unknown as BlobPart);
+
+  return new Blob(parts, { type: 'audio/mpeg' });
+}
+
+/* ------------------------------------------------------------------ */
+/* MP4 (sumber video)                                                  */
+/* ------------------------------------------------------------------ */
+
+type AudioChunk = { chunk: EncodedAudioChunk; meta?: EncodedAudioChunkMetadata };
+
+const AVC_CANDIDATES = ['avc1.640028', 'avc1.4d0028', 'avc1.42001f'];
+
+/** AAC dari PCM karaoke, seluruhnya di muka sebelum perekaman video dimulai. */
+async function encodeAac(stereo: StereoPcm): Promise<AudioChunk[]> {
+  const chunks: AudioChunk[] = [];
+  let failure: unknown = null;
+
+  const encoder = new AudioEncoder({
+    output: (chunk, meta) => chunks.push({ chunk, meta }),
+    error: (error) => {
+      failure = error;
+    },
+  });
+
+  const config: AudioEncoderConfig = {
+    codec: 'mp4a.40.2',
+    sampleRate: stereo.sampleRate,
+    numberOfChannels: 2,
+    bitrate: 192_000,
+  };
+
+  const support = await AudioEncoder.isConfigSupported(config);
+  if (!support.supported) {
+    throw new Error('Encoder AAC tidak tersedia di mesin ini, jadi MP4 tidak bisa dibuat.');
+  }
+
+  encoder.configure(config);
+  const frame = 1024;
+  const total = stereo.left.length;
+
+  try {
+    for (let offset = 0; offset < total; offset += frame) {
+      const count = Math.min(frame, total - offset);
+      const planar = new Float32Array(count * 2);
+      planar.set(stereo.left.subarray(offset, offset + count), 0);
+      planar.set(stereo.right.subarray(offset, offset + count), count);
+
+      const data = new AudioData({
+        format: 'f32-planar',
+        sampleRate: stereo.sampleRate,
+        numberOfFrames: count,
+        numberOfChannels: 2,
+        timestamp: Math.round((offset / stereo.sampleRate) * 1_000_000),
+        data: planar,
+      });
+      encoder.encode(data);
+      data.close();
+      if (encoder.encodeQueueSize > 32) await nextFrame();
+    }
+    await encoder.flush();
+    if (failure) throw failure;
+    return chunks;
+  } finally {
+    if (encoder.state !== 'closed') encoder.close();
+  }
+}
+
+async function pickAvcConfig(width: number, height: number, frameRate: number): Promise<VideoEncoderConfig> {
+  const bitrate = Math.round(width * height * Math.min(30, frameRate) * 0.12);
+  for (const codec of AVC_CANDIDATES) {
+    const config: VideoEncoderConfig = { codec, width, height, bitrate, framerate: frameRate };
+    const support = await VideoEncoder.isConfigSupported(config).catch(() => null);
+    if (support?.supported) return config;
+  }
+  throw new Error(
+    'Encoder H.264/AVC tidak tersedia di mesin ini, jadi MP4 tidak bisa dibuat. ' +
+      'Coba perbarui driver grafis atau gunakan versi Giga Studio yang lebih baru.',
+  );
+}
+
+/**
+ * Ambil setiap bingkai yang dipresentasikan elemen <video> ke kanvas, encode
+ * H.264, lalu mux dengan AAC karaoke. Perekaman mengikuti durasi video karena
+ * bingkai diambil dari pemutaran sungguhan — cara ini tidak butuh demuxer MP4
+ * dan menjaga video asli apa adanya secara visual.
+ */
+async function renderMp4(
+  data: Loaded,
+  onProgress: (fraction: number) => void,
+  signal: AbortSignal,
+): Promise<Blob> {
+  if (!Number.isFinite(video.duration) || video.duration <= 0) {
+    throw new Error('Durasi video tidak terbaca, jadi MP4 tidak bisa dirender.');
+  }
+
+  const width = Math.floor(video.videoWidth / 2) * 2;
+  const height = Math.floor(video.videoHeight / 2) * 2;
+  if (width < 2 || height < 2) throw new Error('Video tidak punya bingkai yang bisa dibaca.');
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const board = canvas.getContext('2d', { alpha: false });
+  if (!board) throw new Error('Kanvas 2D tidak tersedia.');
+
+  const audioChunks = await encodeAac(data.stereo);
+  const config = await pickAvcConfig(width, height, 30);
+
+  const target = new ArrayBufferTarget();
+  const muxer = new Muxer({
+    target,
+    video: { codec: 'avc', width, height },
+    audio: { codec: 'aac', numberOfChannels: 2, sampleRate: data.sampleRate },
+    fastStart: 'in-memory',
+  });
+
+  let encoderFailure: unknown = null;
+  const encoder = new VideoEncoder({
+    output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
+    error: (error) => {
+      encoderFailure = error;
+    },
+  });
+  encoder.configure(config);
+
+  const duration = Math.min(video.duration, data.duration > 0 ? data.duration : video.duration);
+  let audioCursor = 0;
+  let frames = 0;
+
+  const flushAudio = (untilTimestamp: number) => {
+    while (audioCursor < audioChunks.length && audioChunks[audioCursor].chunk.timestamp <= untilTimestamp) {
+      const entry = audioChunks[audioCursor];
+      muxer.addAudioChunk(entry.chunk, entry.meta);
+      audioCursor += 1;
+    }
+  };
+
+  const waitForQueue = async (max: number) => {
+    while (encoder.encodeQueueSize > max && !signal.aborted) await nextFrame();
+  };
+
+  video.pause();
+  video.currentTime = 0;
+  await nextFrame();
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const onAbort = () => {
+        video.pause();
+        reject(new DOMException('Dibatalkan', 'AbortError'));
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+
+      const finish = async () => {
+        signal.removeEventListener('abort', onAbort);
+        video.pause();
+        try {
+          await encoder.flush();
+          if (encoderFailure) throw encoderFailure;
+          flushAudio(Number.POSITIVE_INFINITY);
+          muxer.finalize();
+          resolve();
+        } catch (error) {
+          reject(error);
+        }
+      };
+
+      const step: VideoFrameRequestCallback = (_now, metadata) => {
+        if (signal.aborted) return;
+
+        const timestamp = Math.round(metadata.mediaTime * 1_000_000);
+        board.drawImage(video, 0, 0, width, height);
+
+        const frame = new VideoFrame(canvas, {
+          timestamp,
+          duration: Math.round(1_000_000 / 30),
+        });
+        encoder.encode(frame, { keyFrame: frames % 60 === 0 });
+        frame.close();
+        frames += 1;
+
+        flushAudio(timestamp);
+        onProgress(duration > 0 ? Math.min(1, metadata.mediaTime / duration) : 0);
+
+        if (encoder.encodeQueueSize > 4) {
+          void waitForQueue(4).then(() => {
+            if (!signal.aborted) video.requestVideoFrameCallback(step);
+          });
+        } else {
+          video.requestVideoFrameCallback(step);
+        }
+      };
+
+      video.onended = () => void finish();
+      video.onerror = () => reject(new Error('Video berhenti karena kesalahan pemutaran.'));
+
+      void video
+        .play()
+        .then(() => video.requestVideoFrameCallback(step))
+        .catch(reject);
+    });
+  } catch (error) {
+    if (encoder.state !== 'closed') encoder.close();
+    video.currentTime = 0;
+    throw error;
+  }
+
+  if (encoder.state !== 'closed') encoder.close();
+  if (!target.buffer) throw new Error('MP4 kosong: tidak ada bingkai yang berhasil dirender.');
+  return new Blob([target.buffer], { type: 'video/mp4' });
+}
+
+/* ------------------------------------------------------------------ */
+/* Ekspor                                                              */
+/* ------------------------------------------------------------------ */
+
+async function runExport(): Promise<void> {
+  const data = loaded;
+  if (!data) return;
+
+  stopPreview();
+  setBusy(true);
+  setAlert('');
+  setStatus('Menyiapkan ekspor…');
+  await nextFrame();
+
+  const controller = new AbortController();
+  renderAbort = controller;
+
+  try {
+    setStep('render', 'run');
+    let blob: Blob;
+    let filename: string;
+
+    if (data.kind === 'video') {
+      blob = await renderMp4(
+        data,
+        (fraction) => {
+          setProgress(fraction);
+          setStatus(`Merender MP4… ${Math.round(fraction * 100)}%`);
+        },
+        controller.signal,
+      );
+      filename = `${baseName(data.file.name)} karaoke.mp4`;
+    } else {
+      blob = encodeMp3(data.stereo);
+      filename = `${baseName(data.file.name)} karaoke.mp3`;
+    }
+
+    setStep('render', 'done', formatSize(blob.size));
+    setProgress(null);
+    setStatus(`Menyimpan ${filename}…`);
+    await save(blob, filename);
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      setStep('render', 'wait', 'dibatalkan');
+      setStatus('Ekspor dibatalkan.');
+    } else {
+      setStep('render', 'fail');
+      setAlert(error instanceof Error ? error.message : String(error), 'error');
+    }
+    setProgress(null);
+  } finally {
+    renderAbort = null;
+    setBusy(false);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Wiring                                                              */
+/* ------------------------------------------------------------------ */
+
+pickButton.addEventListener('click', () => fileInput.click());
+
+fileInput.addEventListener('change', () => {
+  const file = fileInput.files?.[0];
+  fileInput.value = '';
+  if (file) void loadFile(file);
+});
+
+for (const type of ['dragenter', 'dragover'] as const) {
+  dropZone.addEventListener(type, (event) => {
+    event.preventDefault();
+    dropZone.classList.add('active');
+  });
+}
+
+for (const type of ['dragleave', 'dragend'] as const) {
+  dropZone.addEventListener(type, () => dropZone.classList.remove('active'));
+}
+
+dropZone.addEventListener('drop', (event) => {
+  event.preventDefault();
+  dropZone.classList.remove('active');
+  const file = event.dataTransfer?.files?.[0];
+  if (file) void loadFile(file);
+});
+
+playButton.addEventListener('click', () => {
+  if (preview) stopPreview();
+  else startPreview();
+});
+
+exportButton.addEventListener('click', () => void runExport());
+
+cancelButton.addEventListener('click', () => renderAbort?.abort());
+
+window.addEventListener('resize', () => {
+  if (!loaded) return;
+  drawWave(waveVocal, loaded.stereo.left);
+  drawWave(waveInst, loaded.stereo.right);
+});
+
+window.addEventListener('beforeunload', () => {
+  if (loaded) URL.revokeObjectURL(loaded.url);
+});

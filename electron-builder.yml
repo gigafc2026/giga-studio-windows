@@ -10,7 +10,7 @@ files:
   - dist/**/*
   - electron-dist/**/*
   - electron/preload.cjs
-  - master/**/*
+  - karaoke-dist/**/*
   - package.json
 
 asar: true

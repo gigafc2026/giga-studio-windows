@@ -130,7 +130,7 @@ async function pickAndSend(kind: MediaKind, getWindow: () => BrowserWindow | nul
 export function buildMenu(
   getWindow: () => BrowserWindow | null,
   isDev: boolean,
-  openMaster: () => void,
+  openKaraoke: () => void,
 ): void {
   const template: Electron.MenuItemConstructorOptions[] = [
     {
@@ -152,6 +152,12 @@ export function buildMenu(
           click: () => void pickAndSend('audio', getWindow),
         },
         { type: 'separator' },
+        {
+          label: 'Karaoke Maker…',
+          accelerator: 'CmdOrCtrl+K',
+          click: () => openKaraoke(),
+        },
+        { type: 'separator' },
         { role: 'quit', label: 'Keluar' },
       ],
     },
@@ -165,16 +171,6 @@ export function buildMenu(
         { role: 'copy', label: 'Salin' },
         { role: 'paste', label: 'Tempel' },
         { role: 'selectAll', label: 'Pilih semua' },
-      ],
-    },
-    {
-      label: 'Keluarga',
-      submenu: [
-        {
-          label: 'Pemantauan Keluarga…',
-          accelerator: 'CmdOrCtrl+Shift+F',
-          click: () => openMaster(),
-        },
       ],
     },
     {

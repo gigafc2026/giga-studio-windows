@@ -42,6 +42,18 @@ pembatalan, Spasi dan ← → untuk navigasi frame.
 **Mode Audio** — MP3/WAV didekode lokal, gelombang dengan playhead dan klik-seek, volume
 0–200%, fade in/out dengan pratinjau langsung, ekspor WAV 16-bit lossless.
 
+**Karaoke Maker** — jendela terpisah (menu **Berkas → Karaoke Maker…**, `Ctrl+K`): audio
+diekstrak dari MP3/WAV atau dari trek audio sebuah video (MP4/WebM/MOV), dipisah menjadi
+trek **vokal** (kanal tengah) dan **instrumen** (kanal samping + bass yang dikembalikan lewat
+low-pass 180 Hz), lalu di-panning keras — vokal hanya di **kiri**, instrumen hanya di
+**kanan**. Hasilnya dirender kembali menjadi **MP4** (video asli + audio karaoke stereo,
+H.264/AAC) bila sumbernya video, atau **MP3 192 kbps stereo** bila sumbernya audio.
+Pratinjau memutar hasil stereo sebelum diekspor.
+
+Pemisahannya berbasis kanal tengah, bukan model AI: paling baik untuk rekaman stereo yang
+vokalnya di tengah, dan berkas mono tidak bisa dipisah (vokalnya ikut di semua kanal).
+Perekaman MP4 mengikuti durasi video karena bingkai diambil dari pemutaran sungguhan.
+
 Batas berkas: gambar 60 MB, video 500 MB, audio 50 MB.
 
 ## Kebutuhan
@@ -57,6 +69,7 @@ git clone https://github.com/gigafc2026/giga-studio-android ../giga-studio-andro
 npm install
 npm run electron:dev     # sync + Vite + Electron dengan hot reload
 npm run electron:start   # sync + build produksi + jalankan Electron
+npm run build:karaoke    # hanya jendela Karaoke Maker (karaoke-dist/)
 ```
 
 `GIGA_SOURCE=/path/ke/giga-studio-android npm run sync` bila checkout berada di lokasi lain.
@@ -87,6 +100,10 @@ overrides/save.ts       ekspor: dialog native (Electron) → share sheet (Androi
 overrides/electron.d.ts tipe window.giga
 scripts/sync-renderer.mjs  salin renderer dari giga-studio-android
 src/                    hasil sync (tidak di-commit)
+karaoke/                jendela Karaoke Maker: halaman + pemisahan + ekspor MP3/MP4
+vite.karaoke.config.ts  build terpisah untuk halaman karaoke (keluaran karaoke-dist/)
+electron/karaoke.ts     jendela Karaoke Maker
+karaoke-dist/           hasil `npm run build:karaoke` (tidak di-commit)
 electron-builder.yml    konfigurasi installer NSIS
 ```
 
@@ -95,6 +112,11 @@ electron-builder.yml    konfigurasi installer NSIS
 - Model AI diunduh sekali ke cache aplikasi saat pertama dipakai (butuh internet sekali);
   setelah itu seluruh pemrosesan lokal dan offline.
 - Tidak ada unggahan berkas, akun, atau telemetri.
+- `karaoke/` tinggal di luar `src/`, jadi fiturnya tetap ada setelah `npm run sync`,
+  ikut dibangun oleh `npm run build`, dan dipaketkan installer.
+- Aplikasi ini berdiri sendiri: tidak ada relay, pairing, atau pemantauan perangkat,
+  dan tidak ada hubungan kendali ke aplikasi Android.
+- Pengodean MP3 memakai `@breezystack/lamejs` (port LAME dalam JavaScript).
 - Verifikasi saat ini: `npm run typecheck` dan `npm run build` lolos untuk renderer + main
   process. Installer dan GUI belum dijalankan di mesin Windows sungguhan, jadi uji
   pasang/ekspor di Windows masih perlu.

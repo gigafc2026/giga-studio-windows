@@ -1,7 +1,7 @@
 node_modules
-relay/relay-data.json
 dist
 dist-ssr
+karaoke-dist
 electron-dist
 release
 *.local
