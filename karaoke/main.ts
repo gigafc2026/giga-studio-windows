@@ -550,6 +550,10 @@ async function renderMp4(
     video: { codec: 'avc', width, height },
     audio: { codec: 'aac', numberOfChannels: 2, sampleRate: data.sampleRate },
     fastStart: 'in-memory',
+    // Bingkai pertama yang dipresentasikan <video> biasanya berada di
+    // mediaTime ≈ 0,033 dtk, bukan 0, dan muxer menolak timestamp awal bukan 0.
+    // 'offset' menggeser tiap trek agar mulainya di nol.
+    firstTimestampBehavior: 'offset',
   });
 
   let encoderFailure: unknown = null;
