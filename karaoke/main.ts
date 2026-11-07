@@ -35,8 +35,8 @@ type Loaded = {
   stereo: StereoPcm;
 };
 
-/** Batas yang sama dengan mode audio/video Giga Studio. */
-const LIMITS: Record<MediaKind, number> = { audio: 50 * 1024 * 1024, video: 500 * 1024 * 1024 };
+/** Batas unggah: audio 100 MB (lebih longgar dari mode Audio Giga Studio), video 500 MB. */
+const LIMITS: Record<MediaKind, number> = { audio: 100 * 1024 * 1024, video: 500 * 1024 * 1024 };
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
 
@@ -252,7 +252,7 @@ async function loadFile(file: File): Promise<void> {
   if (file.size > limit) {
     setStep('audio', 'fail');
     setAlert(
-      `Berkas ${formatSize(file.size)} melebihi batas ${kind === 'video' ? '500 MB' : '50 MB'}.`,
+      `Berkas ${formatSize(file.size)} melebihi batas ${kind === 'video' ? '500 MB' : '100 MB'}.`,
       'error',
     );
     setBusy(false);
