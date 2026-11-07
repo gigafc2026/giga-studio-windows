@@ -12,6 +12,7 @@
     "prebuild": "node scripts/sync-renderer.mjs",
     "build": "tsc --noEmit && vite build && npm run build:karaoke",
     "build:karaoke": "vite build --config vite.karaoke.config.ts",
+    "test:karaoke": "node scripts/test-karaoke-separation.mjs",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit && tsc -p tsconfig.karaoke.json --noEmit",
     "preview": "vite preview",
     "electron:compile": "tsc -p tsconfig.electron.json",

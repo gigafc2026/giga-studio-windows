@@ -16,7 +16,12 @@
  * bisa dipisah dengan cara ini.
  */
 
-const BASS_CUTOFF_HZ = 180;
+/**
+ * Batas atas trek bass. Vokal pria bisa turun sampai ~100 Hz, jadi filter ini
+ * harus tajam: low-pass dangkal sempat meloloskan fundamental vokal dan itu
+ * terdengar sebagai suara penyanyi yang masih jelas di trek instrumen.
+ */
+const BASS_CUTOFF_HZ = 110;
 /**
  * side = (L - R) / 2, jadi instrumen yang hanya ada di satu sisi kehilangan
  * 6 dB dibanding aslinya. Dikembalikan agar trek instrumen tidak terdengar tipis.
@@ -46,21 +51,42 @@ export type Separation = {
   gain: number;
 };
 
-/** One-pole low-pass, dijalankan dua kali supaya kemiringannya ±12 dB/oktaf. */
-function lowpass(input: Float32Array, sampleRate: number, cutoff: number): Pcm {
+/** Biquad low-pass RBJ orde-2; dipakai bertingkat untuk mendapatkan 24 dB/oktaf. */
+function biquadLowpass(input: Float32Array, sampleRate: number, cutoff: number): Pcm {
+  const w0 = (2 * Math.PI * cutoff) / sampleRate;
+  const cos = Math.cos(w0);
+  const alpha = Math.sin(w0) / (2 * Math.SQRT1_2);
+  const b0 = (1 - cos) / 2;
+  const b1 = 1 - cos;
+  const b2 = b0;
+  const a0 = 1 + alpha;
+  const a1 = -2 * cos;
+  const a2 = 1 - alpha;
+
   const out = new Float32Array(input.length);
-  const alpha = 1 - Math.exp((-2 * Math.PI * cutoff) / sampleRate);
-  let y = 0;
+  let x1 = 0;
+  let x2 = 0;
+  let y1 = 0;
+  let y2 = 0;
   for (let i = 0; i < input.length; i += 1) {
-    y += alpha * (input[i] - y);
+    const x = input[i];
+    const y = (b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2) / a0;
     out[i] = y;
-  }
-  y = 0;
-  for (let i = 0; i < out.length; i += 1) {
-    y += alpha * (out[i] - y);
-    out[i] = y;
+    x2 = x1;
+    x1 = x;
+    y2 = y1;
+    y1 = y;
   }
   return out;
+}
+
+/**
+ * Dua biquad bertingkat = 24 dB/oktaf, tetap datar sampai ~80 Hz sehingga bass
+ * dan kick tidak ikut melemah, tetapi komponen vokal di atas 200 Hz tertahan
+ * jauh lebih dalam daripada filter satu-pole sebelumnya.
+ */
+function lowpass(input: Float32Array, sampleRate: number, cutoff: number): Pcm {
+  return biquadLowpass(biquadLowpass(input, sampleRate, cutoff), sampleRate, cutoff);
 }
 
 /**
