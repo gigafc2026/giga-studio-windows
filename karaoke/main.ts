@@ -47,6 +47,8 @@ const alertBox = $('alert');
 const sourceBox = $('source');
 const video = $<HTMLVideoElement>('video');
 const playButton = $<HTMLButtonElement>('play');
+const playVocalButton = $<HTMLButtonElement>('play-vocal');
+const playInstButton = $<HTMLButtonElement>('play-inst');
 const playTime = $('play-time');
 const exportButton = $<HTMLButtonElement>('export');
 const cancelButton = $<HTMLButtonElement>('cancel');
@@ -59,7 +61,9 @@ const waveInst = $<HTMLCanvasElement>('wave-inst');
 
 let audioContext: AudioContext | null = null;
 let loaded: Loaded | null = null;
-let preview: { node: AudioBufferSourceNode; startedAt: number } | null = null;
+type PreviewTarget = 'karaoke' | 'vocal' | 'instrumental';
+let preview: { node: AudioBufferSourceNode; startedAt: number; target: PreviewTarget } | null =
+  null;
 let previewTimer = 0;
 let renderAbort: AbortController | null = null;
 
@@ -118,6 +122,8 @@ function setProgress(fraction: number | null): void {
 function setBusy(busy: boolean): void {
   pickButton.disabled = busy;
   playButton.disabled = busy || !loaded;
+  playVocalButton.disabled = busy || !loaded;
+  playInstButton.disabled = busy || !loaded;
   exportButton.disabled = busy || !loaded;
   cancelButton.classList.toggle('hidden', !busy || !loaded || loaded.kind !== 'video');
 }
@@ -172,6 +178,14 @@ function clearWaves(): void {
 /* Preview                                                             */
 /* ------------------------------------------------------------------ */
 
+/** Label ketiga tombol putar mengikuti apa yang sedang berbunyi. */
+function updatePreviewButtons(): void {
+  const active = preview?.target ?? null;
+  playButton.textContent = active === 'karaoke' ? 'Hentikan pratinjau' : 'Putar pratinjau';
+  playVocalButton.textContent = active === 'vocal' ? 'Hentikan vokal' : 'Putar vokal';
+  playInstButton.textContent = active === 'instrumental' ? 'Hentikan instrumen' : 'Putar instrumen';
+}
+
 function stopPreview(): void {
   if (preview) {
     try {
@@ -183,16 +197,26 @@ function stopPreview(): void {
     preview = null;
   }
   cancelAnimationFrame(previewTimer);
-  playButton.textContent = 'Putar pratinjau';
+  updatePreviewButtons();
 }
 
-function startPreview(): void {
+function startPreview(target: PreviewTarget): void {
   if (!loaded || !audioContext) return;
   stopPreview();
 
   const buffer = audioContext.createBuffer(2, loaded.length, loaded.sampleRate);
-  buffer.copyToChannel(loaded.stereo.left, 0);
-  buffer.copyToChannel(loaded.stereo.right, 1);
+  if (target === 'vocal') {
+    // Kedua trek itu mono, jadi diputar di dua kanal saat diperiksa — tanpa
+    // panning karaoke, supaya yang dinilai memang isi treknya.
+    buffer.copyToChannel(loaded.separation.vocal, 0);
+    buffer.copyToChannel(loaded.separation.vocal, 1);
+  } else if (target === 'instrumental') {
+    buffer.copyToChannel(loaded.separation.instrumental, 0);
+    buffer.copyToChannel(loaded.separation.instrumental, 1);
+  } else {
+    buffer.copyToChannel(loaded.stereo.left, 0);
+    buffer.copyToChannel(loaded.stereo.right, 1);
+  }
 
   const node = audioContext.createBufferSource();
   node.buffer = buffer;
@@ -201,8 +225,8 @@ function startPreview(): void {
     if (preview?.node === node) stopPreview();
   };
   node.start();
-  preview = { node, startedAt: audioContext.currentTime };
-  playButton.textContent = 'Hentikan pratinjau';
+  preview = { node, startedAt: audioContext.currentTime, target };
+  updatePreviewButtons();
 
   const tick = () => {
     if (!preview || !audioContext) return;
@@ -816,10 +840,14 @@ dropZone.addEventListener('drop', (event) => {
   if (file) void loadFile(file);
 });
 
-playButton.addEventListener('click', () => {
-  if (preview) stopPreview();
-  else startPreview();
-});
+const togglePreview = (target: PreviewTarget) => {
+  if (preview?.target === target) stopPreview();
+  else startPreview(target);
+};
+
+playButton.addEventListener('click', () => togglePreview('karaoke'));
+playVocalButton.addEventListener('click', () => togglePreview('vocal'));
+playInstButton.addEventListener('click', () => togglePreview('instrumental'));
 
 exportButton.addEventListener('click', () => void runExport());
 
