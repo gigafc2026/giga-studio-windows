@@ -15,8 +15,10 @@
     "preview": "vite preview",
     "relay": "node relay/server.mjs",
     "electron:compile": "tsc -p tsconfig.electron.json",
-    "electron:dev": "node scripts/sync-renderer.mjs && npm run electron:compile && concurrently -k \"vite\" \"wait-on tcp:127.0.0.1:5173 && cross-env GIGA_DEV_URL=http://127.0.0.1:5173 electron .\"",
-    "electron:start": "node scripts/sync-renderer.mjs && npm run build && npm run electron:compile && electron .",
+    "electron:check": "node scripts/check-electron.mjs",
+    "electron:fix": "node node_modules/electron/install.js",
+    "electron:dev": "node scripts/sync-renderer.mjs && node scripts/check-electron.mjs && npm run electron:compile && concurrently -k \"vite\" \"wait-on tcp:127.0.0.1:5173 && cross-env GIGA_DEV_URL=http://127.0.0.1:5173 electron .\"",
+    "electron:start": "node scripts/sync-renderer.mjs && node scripts/check-electron.mjs && npm run build && npm run electron:compile && electron .",
     "dist": "node scripts/sync-renderer.mjs && npm run build && npm run electron:compile && electron-builder --win",
     "dist:dir": "node scripts/sync-renderer.mjs && npm run build && npm run electron:compile && electron-builder --win --dir"
   },
