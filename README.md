@@ -64,8 +64,9 @@ npm run electron:start   # sync + build produksi + jalankan Electron
 Jangan memakai `npm audit fix --force` di repo ini. Audit menandai `zod` di dalam
 `@imgly/background-removal`, dan "perbaikan" yang ditawarkannya adalah **menurunkan** pustaka ke
 1.1.5 — versi yang tidak menerbitkan data package model AI, sehingga build berhenti dengan
-"v1.1.5 tidak menyediakan data package AI di CDN". Versi yang didukung tetap 1.7.0; `npm ci`
-mengembalikannya tanpa menyentuh dependensi lain.
+"v1.1.5 tidak menyediakan data package AI di CDN". Versi yang didukung tetap 1.7.0;
+`git checkout -- package.json && npm install` mengembalikannya. Repo ini belum menyimpan
+`package-lock.json` (ukurannya ~240 KB), jadi pakai `npm install`, bukan `npm ci`.
 
 ## Build installer
 

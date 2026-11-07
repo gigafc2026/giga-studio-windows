@@ -174,14 +174,16 @@ async function bundleAiAssets(): Promise<void> {
     // clearly instead of packaging an app that fails at the first inference.
     // Name the version package.json expects too: the usual cause is a stale
     // node_modules (or an old copy of package.json), not a missing CDN release,
-    // and "npm ci" fixes both in one step.
+    // and a fresh "npm install" fixes both in one step.
     throw new BuildBlocked(
       `@imgly/background-removal v${installed} tidak menyediakan data package AI di CDN ` +
-        '(manifest 404), sehingga aset model tidak bisa dipaketkan. ' +
+        `(manifest 404), sehingga aset model tidak bisa dipaketkan. ` +
         (declared
-          ? `package.json meminta ${declared}; jalankan "npm ci" supaya node_modules ` +
-            'sesuai lockfile (atau "npm install @imgly/background-removal@1.7.0") ' +
-            'lalu build ulang.'
+          ? `package.json meminta ${declared}; jalankan "npm install" supaya ` +
+            'node_modules mengikuti package.json (atau ' +
+            '"npm install @imgly/background-removal@1.7.0") lalu build ulang. ' +
+            'Jangan pakai "npm audit fix --force": ia menurunkan pustaka ini ke versi ' +
+            'yang tidak punya data package.'
           : 'Jalankan "npm install @imgly/background-removal@1.7.0" lalu build ulang.'),
     );
   }
