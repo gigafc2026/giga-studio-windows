@@ -172,10 +172,17 @@ async function bundleAiAssets(): Promise<void> {
     // Older releases (1.1.x, for example) never published a data package, so no
     // amount of retrying produces a working offline model for them. Say so
     // clearly instead of packaging an app that fails at the first inference.
+    // Name the version package.json expects too: the usual cause is a stale
+    // node_modules (or an old copy of package.json), not a missing CDN release,
+    // and "npm ci" fixes both in one step.
     throw new BuildBlocked(
       `@imgly/background-removal v${installed} tidak menyediakan data package AI di CDN ` +
-        '(manifest 404), sehingga aset model tidak bisa dipaketkan. Jalankan ' +
-        '"npm install @imgly/background-removal@1.7.0" lalu build ulang',
+        '(manifest 404), sehingga aset model tidak bisa dipaketkan. ' +
+        (declared
+          ? `package.json meminta ${declared}; jalankan "npm ci" supaya node_modules ` +
+            'sesuai lockfile (atau "npm install @imgly/background-removal@1.7.0") ' +
+            'lalu build ulang.'
+          : 'Jalankan "npm install @imgly/background-removal@1.7.0" lalu build ulang.'),
     );
   }
 
