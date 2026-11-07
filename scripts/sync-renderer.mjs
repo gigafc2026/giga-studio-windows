@@ -12,7 +12,7 @@
  *   1. `GIGA_SOURCE` environment variable
  *   2. `../giga-studio-android` next to this repo
  */
-import { cp, mkdir, rm, stat, readdir } from 'node:fs/promises';
+import { cp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -26,6 +26,15 @@ const OVERRIDES = [
   ['overrides/save.ts', 'src/lib/save.ts'],
   ['overrides/electron.d.ts', 'src/electron.d.ts'],
 ];
+
+/**
+ * The Windows build monitors nothing — no relay, no pairing, no parent app — so
+ * the renderer's "Pemantauan Keluarga" card and the Capacitor plugin bridge
+ * behind it would be dead UI. Both are removed after the copy, and the result is
+ * scanned so a renderer revision cannot quietly bring the card back.
+ */
+const FAMILY_FILES = ['src/components/FamilyMonitorCard.tsx', 'src/lib/family.ts'];
+const FAMILY_MARKER = /FamilyMonitorCard|familyLink|Pemantauan Keluarga|lib\/family['"]/;
 
 async function exists(target) {
   try {
@@ -42,6 +51,46 @@ async function countFiles(dir) {
     total += entry.isDirectory() ? await countFiles(path.join(dir, entry.name)) : 1;
   }
   return total;
+}
+
+async function listFiles(dir) {
+  const files = [];
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    const target = path.join(dir, entry.name);
+    if (entry.isDirectory()) files.push(...(await listFiles(target)));
+    else files.push(target);
+  }
+  return files;
+}
+
+async function stripFamilyMonitoring() {
+  const app = path.join(root, 'src', 'App.tsx');
+  const source = await readFile(app, 'utf8');
+  const stripped = source
+    .split('\n')
+    .filter((line) => !line.includes('FamilyMonitorCard'))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n');
+  if (stripped !== source) await writeFile(app, stripped, 'utf8');
+
+  for (const file of FAMILY_FILES) {
+    await rm(path.join(root, file), { force: true });
+  }
+
+  const leftovers = [];
+  for (const file of await listFiles(path.join(root, 'src'))) {
+    if (FAMILY_MARKER.test(await readFile(file, 'utf8'))) {
+      leftovers.push(path.relative(root, file));
+    }
+  }
+  if (leftovers.length > 0) {
+    console.error(
+      `UI pemantauan keluarga masih tersisa di ${leftovers.join(', ')}.\n` +
+        'Perbarui stripFamilyMonitoring() di scripts/sync-renderer.mjs sebelum build.',
+    );
+    process.exit(1);
+  }
+  return FAMILY_FILES;
 }
 
 if (!(await exists(path.join(source, 'src', 'App.tsx')))) {
@@ -67,6 +116,9 @@ for (const [from, to] of OVERRIDES) {
   await cp(path.join(root, from), target, { force: true });
 }
 
+const removedFamily = await stripFamilyMonitoring();
+
 const files = await countFiles(path.join(root, 'src'));
 console.log(`Renderer disinkronkan dari ${source} (${files} berkas di src/).`);
 console.log(`Override Windows: ${OVERRIDES.map(([, to]) => to).join(', ')}`);
+console.log(`Pemantauan keluarga dibuang: ${removedFamily.join(', ')}`);

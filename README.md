@@ -115,7 +115,10 @@ electron-builder.yml    konfigurasi installer NSIS
 - `karaoke/` tinggal di luar `src/`, jadi fiturnya tetap ada setelah `npm run sync`,
   ikut dibangun oleh `npm run build`, dan dipaketkan installer.
 - Aplikasi ini berdiri sendiri: tidak ada relay, pairing, atau pemantauan perangkat,
-  dan tidak ada hubungan kendali ke aplikasi Android.
+  dan tidak ada hubungan kendali ke aplikasi Android. `npm run sync` membuang kartu
+  **Pemantauan Keluarga** (`FamilyMonitorCard`, `src/lib/family.ts`) dan seluruh
+  referensinya dari salinan renderer, lalu berhenti bila masih ada sisa — jadi build
+  Windows tidak pernah memuat UI pemantauan itu.
 - Pengodean MP3 memakai `@breezystack/lamejs` (port LAME dalam JavaScript).
 - Verifikasi saat ini: `npm run typecheck` dan `npm run build` lolos untuk renderer + main
   process. Installer dan GUI belum dijalankan di mesin Windows sungguhan, jadi uji
