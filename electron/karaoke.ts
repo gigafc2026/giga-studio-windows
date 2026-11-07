@@ -1,4 +1,5 @@
-import { BrowserWindow, shell } from 'electron';
+import { BrowserWindow, dialog, shell } from 'electron';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -14,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.join(here, '..');
 const preloadPath = path.join(rootDir, 'electron', 'preload.cjs');
+const karaokeIndex = path.join(rootDir, 'karaoke-dist', 'index.html');
 
 let karaokeWindow: BrowserWindow | null = null;
 
@@ -21,6 +23,17 @@ export function openKaraokeWindow(): void {
   if (karaokeWindow && !karaokeWindow.isDestroyed()) {
     if (karaokeWindow.isMinimized()) karaokeWindow.restore();
     karaokeWindow.focus();
+    return;
+  }
+
+  // A checkout that was never built (`npm run build:karaoke`) would otherwise
+  // open an empty window showing a bare "Not found" page.
+  if (!existsSync(karaokeIndex)) {
+    dialog.showErrorBox(
+      'Karaoke Maker belum dibangun',
+      `Halaman Karaoke Maker tidak ditemukan di ${path.dirname(karaokeIndex)}.\n\n` +
+        'Jalankan "npm run build:karaoke" (atau "npm run build") lalu buka menu ini lagi.',
+    );
     return;
   }
 

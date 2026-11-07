@@ -163,16 +163,18 @@ async function serveAiAsset(relative: string): Promise<Response> {
 
 function registerAppProtocol(): void {
   protocol.handle('app', async (request) => {
-    const relative = decodeURIComponent(new URL(request.url).pathname).replace(/^\/+/, '');
-    const target = path.normalize(path.join(distDir, relative || 'index.html'));
+    const url = new URL(request.url);
+    const pathname = decodeURIComponent(url.pathname).replace(/^\/+/, '');
 
     // Karaoke Maker punya build Vite sendiri di karaoke-dist/, di luar dist/
-    // supaya `npm run sync` tidak menghapusnya.
-    if (relative.startsWith('karaoke/')) {
-      const file = path.normalize(
-        path.join(karaokeDir, relative.slice('karaoke/'.length) || 'index.html'),
-      );
-      if (file.startsWith(karaokeDir)) {
+    // supaya `npm run sync` tidak menghapusnya. Penting: `app://karaoke/index.html`
+    // menaruh "karaoke" di host, jadi pathname-nya hanya `/index.html` — tanpa
+    // memeriksa host, jendela karaoke akan memuat bundle utama.
+    const isKaraoke = url.host === 'karaoke' || pathname.startsWith('karaoke/');
+    if (isKaraoke) {
+      const inner = url.host === 'karaoke' ? pathname : pathname.slice('karaoke/'.length);
+      const file = path.normalize(path.join(karaokeDir, inner || 'index.html'));
+      if (file === karaokeDir || file.startsWith(karaokeDir + path.sep)) {
         try {
           const data = await fs.readFile(file);
           return new Response(data, {
@@ -185,7 +187,11 @@ function registerAppProtocol(): void {
           return new Response('Not found', { status: 404 });
         }
       }
+      return new Response('Not found', { status: 404 });
     }
+
+    const relative = pathname;
+    const target = path.normalize(path.join(distDir, relative || 'index.html'));
 
     // Bundled files first: `npm run dist` ships resources.json and every blob in
     // dist/, so the AI works with no network at all.
