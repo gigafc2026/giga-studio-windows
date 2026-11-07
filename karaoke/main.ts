@@ -618,10 +618,20 @@ async function renderMp4(
       };
       signal.addEventListener('abort', onAbort, { once: true });
 
+      let finished = false;
       const finish = async () => {
+        if (finished || signal.aborted) return;
+        finished = true;
         signal.removeEventListener('abort', onAbort);
         video.pause();
         try {
+          // Codec bisa sudah menutup dirinya sendiri setelah error internal; dalam
+          // keadaan itu flush() hanya menghasilkan error lain yang menutupi
+          // penyebab sebenarnya.
+          if (encoderFailure) throw encoderFailure;
+          if (encoder.state !== 'configured') {
+            throw new Error('Encoder video ditutup sebelum semua bingkai selesai diproses.');
+          }
           await encoder.flush();
           if (encoderFailure) throw encoderFailure;
           flushAudio(Number.POSITIVE_INFINITY);
@@ -644,17 +654,29 @@ async function renderMp4(
       };
 
       const step: VideoFrameRequestCallback = (_now, metadata) => {
-        if (signal.aborted) return;
+        if (signal.aborted || finished) return;
+        if (encoder.state !== 'configured') {
+          finished = true;
+          signal.removeEventListener('abort', onAbort);
+          reject(
+            encoderFailure instanceof Error
+              ? encoderFailure
+              : new Error('Encoder video berhenti sebelum semua bingkai selesai diproses.'),
+          );
+          return;
+        }
 
         const timestamp = Math.round(metadata.mediaTime * 1_000_000);
         board.drawImage(video, 0, 0, width, height);
 
-        const frame = new VideoFrame(canvas, {
-          timestamp,
-          duration: Math.round(1_000_000 / 30),
-        });
-        encoder.encode(frame, { keyFrame: frames % 60 === 0 });
-        frame.close();
+        const frame = new VideoFrame(canvas, { timestamp, duration: FRAME_DURATION_US });
+        try {
+          encoder.encode(frame, { keyFrame: frames % 60 === 0 });
+        } catch (error) {
+          if (!encoderFailure) encoderFailure = error;
+        } finally {
+          frame.close();
+        }
         frames += 1;
 
         flushAudio(timestamp);
