@@ -129,11 +129,11 @@ export function separate(left: Float32Array, right: Float32Array, sampleRate: nu
   return { sampleRate, length, vocal: mid, instrumental, peak, gain };
 }
 
-/** Panning keras: vokal hanya di kiri, instrumen hanya di kanan. */
+/** Panning keras: instrumen hanya di kiri, vokal hanya di kanan. */
 export function toKaraokeStereo(separation: Separation): StereoPcm {
   return {
-    left: separation.vocal,
-    right: separation.instrumental,
+    left: separation.instrumental,
+    right: separation.vocal,
     sampleRate: separation.sampleRate,
   };
 }

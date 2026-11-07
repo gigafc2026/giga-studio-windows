@@ -45,7 +45,7 @@ pembatalan, Spasi dan ← → untuk navigasi frame.
 **Karaoke Maker** — jendela terpisah (menu **Berkas → Karaoke Maker…**, `Ctrl+K`): audio
 diekstrak dari MP3/WAV atau dari trek audio sebuah video (MP4/WebM/MOV), dipisah menjadi
 trek **vokal** (kanal tengah) dan **instrumen** (kanal samping + bass yang dikembalikan lewat
-low-pass 110 Hz dengan kemiringan 24 dB/oktaf), lalu di-panning keras — vokal hanya di **kiri**, instrumen hanya di
+low-pass 110 Hz dengan kemiringan 24 dB/oktaf), lalu di-panning keras — instrumen hanya di **kiri**, vokal hanya di
 **kanan**. Hasilnya dirender kembali menjadi **MP4** (video asli + audio karaoke stereo,
 H.264/AAC) bila sumbernya video, atau **MP3 192 kbps stereo** bila sumbernya audio.
 Pratinjau memutar hasil stereo sebelum diekspor.

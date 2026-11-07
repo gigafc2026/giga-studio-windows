@@ -15,7 +15,7 @@
       <div>
         <h1>Karaoke Maker</h1>
         <p class="muted">
-          Ekstrak audio, pisahkan vokal &amp; instrumen, lalu panning vokal ke kiri dan instrumen ke
+          Ekstrak audio, pisahkan vokal &amp; instrumen, lalu panning instrumen ke kiri dan vokal ke
           kanan.
         </p>
       </div>
@@ -51,7 +51,7 @@
             <span class="tag">2</span> Pisahkan vokal &amp; instrumen <em id="state-split">menunggu</em>
           </li>
           <li id="step-pan">
-            <span class="tag">3</span> Panning vokal L / instrumen R <em id="state-pan">menunggu</em>
+            <span class="tag">3</span> Panning instrumen L / vokal R <em id="state-pan">menunggu</em>
           </li>
           <li id="step-render"><span class="tag">4</span> Render hasil <em id="state-render">menunggu</em></li>
         </ol>
@@ -67,7 +67,7 @@
         <div class="stem">
           <div class="stem-head">
             <strong>Vokal</strong>
-            <span class="badge">pan · kiri</span>
+            <span class="badge">pan · kanan</span>
             <button id="play-vocal" class="ghost stem-play" type="button" disabled>Putar vokal</button>
           </div>
           <canvas id="wave-vocal" height="64"></canvas>
@@ -75,13 +75,13 @@
         <div class="stem">
           <div class="stem-head">
             <strong>Instrumen</strong>
-            <span class="badge">pan · kanan</span>
+            <span class="badge">pan · kiri</span>
             <button id="play-inst" class="ghost stem-play" type="button" disabled>Putar instrumen</button>
           </div>
           <canvas id="wave-inst" height="64"></canvas>
         </div>
         <p class="muted">
-          Keluaran stereo: vokal hanya di kanal kiri, instrumen hanya di kanal kanan.
+          Keluaran stereo: instrumen hanya di kanal kiri, vokal hanya di kanal kanan.
           Pakai <strong>Putar vokal</strong> dan <strong>Putar instrumen</strong> untuk memeriksa tiap
           trek secara terpisah, tanpa panning karaoke.
         </p>

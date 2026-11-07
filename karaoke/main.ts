@@ -12,7 +12,7 @@ import { separate, toKaraokeStereo, type Separation, type StereoPcm } from './se
  *     `decodeAudioData`, jadi hasilnya PCM 44,1 kHz stereo di memori.
  *  2. PCM itu dipisah menjadi vokal (kanal tengah) dan instrumen (kanal samping
  *     + bass) oleh `separate()`.
- *  3. Panning keras: vokal → kanal kiri, instrumen → kanal kanan.
+ *  3. Panning keras: instrumen → kanal kiri, vokal → kanal kanan.
  *  4. Hasilnya dirender kembali: MP3 bila sumbernya audio, MP4 (video asli +
  *     audio karaoke stereo) bila sumbernya video.
  *
@@ -346,11 +346,11 @@ async function loadFile(file: File): Promise<void> {
 
     setStep('pan', 'run');
     const stereo = toKaraokeStereo(separation);
-    setStep('pan', 'done', 'kiri · kanan');
+    setStep('pan', 'done', 'instrumen kiri · vokal kanan');
 
     setStep('render', 'wait', 'siap');
-    drawWave(waveVocal, stereo.left);
-    drawWave(waveInst, stereo.right);
+    drawWave(waveVocal, separation.vocal);
+    drawWave(waveInst, separation.instrumental);
 
     loaded = {
       file,
