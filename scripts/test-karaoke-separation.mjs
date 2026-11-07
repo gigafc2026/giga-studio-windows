@@ -3,8 +3,10 @@
  * Uji objektif hasil `separate()` di karaoke/separate.ts.
  *
  * Sinyalnya disintesis, jadi jawabannya diketahui persis: vokal di tengah,
- * bass/kick di tengah, dan instrumen tersebar ke samping — susunan yang memang
- * jadi asumsi pemisahannya. Setiap komponen lalu diukur dengan DFT satu bin
+ * bass/kick di tengah, dan instrumen tersebar ke samping. Pemisahan bekerja di
+ * domain frekuensi (STFT + HPSS), jadi yang diuji adalah hasil akhirnya: vokal
+ * harmonik tengah hilang dari trek instrumen, sedangkan drum, bass, dan isi
+ * samping tetap utuh. Setiap komponen lalu diukur dengan DFT satu bin
  * pada frekuensinya, sehingga kebocoran antar-trek bisa dinyatakan dalam dB
  * dan tidak bergantung pada selera mendengarkan.
  *
@@ -140,9 +142,9 @@ for (const { name, left, right, expectSide } of scenarios) {
   const sideInInstrument = stem(separation.instrumental, SIDE_HZ);
   const sideInVocal = stem(separation.vocal, SIDE_HZ);
 
-  record(name, 'vokal di trek vokal (retensi)', db(vocalStem / amplitudeAt(vocalRef, VOCAL_HZ)), 'min', -2.5, 'vokal tidak boleh hilang');
+  record(name, 'audio penuh (kanal kanan)', db(vocalStem / amplitudeAt(vocalRef, VOCAL_HZ)), 'min', -2.5, 'audio asli tidak boleh ikut terpotong');
   record(name, 'vokal bocor ke trek instrumen', db(vocalInInstrument / vocalStem), 'max', -18, 'semakin kecil semakin baik');
-  record(name, 'bass di trek vokal', db(bassInVocal / amplitudeAt(bassRef, BASS_HZ)), 'info', 0, 'idealnya jauh di bawah 0 dB');
+  record(name, 'bass di audio penuh', db(bassInVocal / amplitudeAt(bassRef, BASS_HZ)), 'info', 0, 'audio penuh memang memuat bass');
   record(name, 'bass di trek instrumen (retensi)', db(bassInInstrument / amplitudeAt(bassRef, BASS_HZ)), 'min', -3, 'bass harus ikut trek instrumen');
   record(
     name,
@@ -152,7 +154,7 @@ for (const { name, left, right, expectSide } of scenarios) {
     -2,
     expectSide ? 'SIDE_GAIN memulihkan level' : 'sumber mono tidak punya isi samping',
   );
-  record(name, 'instrumen bocor ke trek vokal', db(sideInVocal / amplitudeAt(leftInstrumentRef, SIDE_HZ)), 'info', 0, 'idealnya jauh di bawah 0 dB');
+  record(name, 'instrumen bocor ke audio penuh', db(sideInVocal / amplitudeAt(leftInstrumentRef, SIDE_HZ)), 'info', 0, 'audio penuh memang memuat instrumen');
 }
 
 /* ------------------------------------------------------------------ */

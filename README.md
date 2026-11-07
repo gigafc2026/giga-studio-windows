@@ -43,16 +43,19 @@ pembatalan, Spasi dan ← → untuk navigasi frame.
 0–200%, fade in/out dengan pratinjau langsung, ekspor WAV 16-bit lossless.
 
 **Karaoke Maker** — jendela terpisah (menu **Berkas → Karaoke Maker…**, `Ctrl+K`): audio
-diekstrak dari MP3/WAV atau dari trek audio sebuah video (MP4/WebM/MOV), dipisah menjadi
-trek **vokal** (kanal tengah) dan **instrumen** (kanal samping + bass yang dikembalikan lewat
-low-pass 110 Hz dengan kemiringan 24 dB/oktaf) plus **drum yang dipulihkan dari kanal tengah** lewat deteksi
-transien per pita (kick/snare/hat juga berada di tengah, jadi tanpa ini trek instrumen terdengar kopong), lalu
-di-panning keras — instrumen hanya di **kiri**, vokal hanya di **kanan**. Hasilnya dirender kembali menjadi **MP4** (video asli + audio karaoke stereo,
+diekstrak dari MP3/WAV atau dari trek audio sebuah video (MP4/WebM/MOV), lalu di-panning keras:
+kanal **kanan** berisi **audio asli utuh** (vokal + musik, tidak dipotong apa pun), kanal **kiri** berisi
+**instrumen tanpa vokal**. Pemisahannya bekerja di domain frekuensi (STFT 2048, jendela Hann): isi tengah
+diurai menjadi bagian harmonik (vokal, dinyatakan sebagai median sepanjang waktu) dan bagian perkusif
+(drum, median sepanjang frekuensi). Hanya bagian harmonik tengah yang dibuang, ditambah isi samping pada
+level penuh — jadi drum, bass, dan instrumen yang di-pan tidak ikut hilang. Batasannya jujur: instrumen
+harmonik yang di-pan tepat di tengah tidak bisa dibedakan dari vokal tanpa model pemisah AI, jadi ikut
+teredam dan sisa vokal kecil masih mungkin terdengar. Hasilnya dirender kembali menjadi **MP4** (video asli + audio karaoke stereo,
 H.264/AAC) bila sumbernya video, atau **MP3 192 kbps stereo** bila sumbernya audio.
-Pratinjau memutar hasil stereo sebelum diekspor.
+Pratinjau memutar hasil stereo sebelum diekspor; tombol per trek memutar masing-masing kanal terpisah.
 
-Pemisahannya berbasis kanal tengah, bukan model AI: paling baik untuk rekaman stereo yang
-vokalnya di tengah, dan berkas mono tidak bisa dipisah (vokalnya ikut di semua kanal).
+Karena tidak memakai model AI, pemisahannya paling baik untuk rekaman stereo yang vokalnya di tengah;
+berkas mono kehilangan semua isi samping sehingga instrumennya hanya berisi drum dan bass.
 Perekaman MP4 mengikuti durasi video karena bingkai diambil dari pemutaran sungguhan.
 
 Batas berkas: gambar 60 MB, video 500 MB, audio 50 MB.

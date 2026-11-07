@@ -10,9 +10,9 @@ import { separate, toKaraokeStereo, type Separation, type StereoPcm } from './se
  *  1. Audio diekstrak dari berkas sumber. Untuk video, Chromium yang mengambil
  *     trek audionya; untuk MP3/WAV seluruh berkas didekode. Semua lewat
  *     `decodeAudioData`, jadi hasilnya PCM 44,1 kHz stereo di memori.
- *  2. PCM itu dipisah menjadi vokal (kanal tengah) dan instrumen (kanal samping
- *     + bass) oleh `separate()`.
- *  3. Panning keras: instrumen → kanal kiri, vokal → kanal kanan.
+ *  2. PCM itu dipisah oleh `separate()`: instrumen (spektrogram tanpa bagian
+ *     harmonik tengah, ditambah isi samping) dan audio penuh (mid apa adanya).
+ *  3. Panning keras: instrumen → kanal kiri, audio penuh → kanal kanan.
  *  4. Hasilnya dirender kembali: MP3 bila sumbernya audio, MP4 (video asli +
  *     audio karaoke stereo) bila sumbernya video.
  *
@@ -182,7 +182,7 @@ function clearWaves(): void {
 function updatePreviewButtons(): void {
   const active = preview?.target ?? null;
   playButton.textContent = active === 'karaoke' ? 'Hentikan pratinjau' : 'Putar pratinjau';
-  playVocalButton.textContent = active === 'vocal' ? 'Hentikan vokal' : 'Putar vokal';
+  playVocalButton.textContent = active === 'vocal' ? 'Hentikan audio penuh' : 'Putar audio penuh';
   playInstButton.textContent = active === 'instrumental' ? 'Hentikan instrumen' : 'Putar instrumen';
 }
 
@@ -339,14 +339,15 @@ async function loadFile(file: File): Promise<void> {
 
     if (buffer.numberOfChannels < 2) {
       setAlert(
-        'Berkas ini mono, jadi tidak ada kanal tengah yang bisa dipisah. Trek vokal akan berisi ' +
-          'seluruh lagu dan instrumen hanya menyisakan bass. Pakai rekaman stereo untuk hasil karaoke.',
+        'Berkas ini mono, jadi tidak ada isi samping yang bisa dipakai. Instrumen hanya bisa ' +
+          'mempertahankan drum dan bass; sisanya tidak bisa dipisah. Pakai rekaman stereo untuk ' +
+          'hasil terbaik.',
       );
     }
 
     setStep('pan', 'run');
     const stereo = toKaraokeStereo(separation);
-    setStep('pan', 'done', 'instrumen kiri · vokal kanan');
+    setStep('pan', 'done', 'instrumen kiri · audio penuh kanan');
 
     setStep('render', 'wait', 'siap');
     drawWave(waveVocal, separation.vocal);

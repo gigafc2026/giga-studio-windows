@@ -1,28 +1,35 @@
 /**
- * Pemisahan vokal/instrumen tanpa model AI.
+ * Pemisahan instrumen dari rekaman stereo tanpa model AI.
  *
- * Hampir semua rekaman stereo komersial menaruh vokal di tengah (mono) dan
- * menyebar instrumen ke kiri/kanan. Dari situ:
+ * Cara lama (mid/side sederhana) membuang seluruh isi tengah di atas 110 Hz,
+ * sehingga drum, body bass, dan instrumen yang di-pan di tengah ikut hilang dan
+ * trek instrumen terdengar kopong.
  *
- *   mid  = (L + R) / 2   → semua isi tengah: vokal, bass, kick
- *   side = (L - R) / 2   → isi samping; vokal saling meniadakan di sini
+ * Cara sekarang bekerja di domain frekuensi:
  *
- * "Vokal" adalah mid apa adanya. "Instrumen" adalah side ditambah bass yang
- * diambil kembali dari mid lewat low-pass — tanpa itu backing track kehilangan
- * bass dan kick, karena keduanya juga berada di tengah. Drum (kick, snare, hat)
- * juga berada di tengah, jadi bagian tengah yang berbentuk transien dikembalikan
- * utuh; tanpa itu trek instrumen hanya berisi isi samping dan terdengar kopong.
+ *   mid  = (L + R) / 2   → semua isi tengah, termasuk vokal
+ *   side = (L - R) / 2   → isi samping, vokal saling meniadakan di sini
  *
- * Batasannya jujur: ini bukan stem separation berbasis model. Vokal yang direkam
- * tidak di tengah, sumber mono, atau lagu yang instrumennya juga dipusatkan tidak
- * bisa dipisah dengan cara ini.
+ * `mid` dianalisis dengan STFT. Di setiap bin, dua perkiraan dibuat:
+ *
+ *   H = median sepanjang waktu  → isi harmonik (nada berkelanjutan: vokal, bass,
+ *                                  piano, string)
+ *   P = median sepanjang frekuensi → isi perkusif (transien: kick, snare, hat)
+ *
+ * Vokal adalah isi tengah yang harmonik, jadi yang dibuang hanya bagian itu:
+ *
+ *   instrumen = IFFT(mid_bin × mask_perkusif) + side × 2
+ *
+ * Dengan begitu drum, bass, dan semua instrumen samping tetap utuh — drum bahkan
+ * ketika berada tepat di tengah. Batasannya tetap jujur: instrumen harmonik yang
+ * di-pan tepat di tengah (mis. piano tunggal) tidak bisa dibedakan dari vokal
+ * tanpa model pemisah sungguhan, jadi ikut teredam.
+ *
+ * Kanal kanan karaoke memakai `vocal` = mid apa adanya: seluruh isi rekaman
+ * asli, tidak ada yang dibuang.
  */
 
-/**
- * Batas atas trek bass. Vokal pria bisa turun sampai ~100 Hz, jadi filter ini
- * harus tajam: low-pass dangkal sempat meloloskan fundamental vokal dan itu
- * terdengar sebagai suara penyanyi yang masih jelas di trek instrumen.
- */
+/** Di bawah frekuensi ini isi tengah selalu dianggap bass, bukan vokal. */
 const BASS_CUTOFF_HZ = 110;
 /**
  * side = (L - R) / 2, jadi instrumen yang hanya ada di satu sisi kehilangan
@@ -30,28 +37,25 @@ const BASS_CUTOFF_HZ = 110;
  */
 const SIDE_GAIN = 2;
 
+/** Ukuran jendela STFT: 2048 sampel ≈ 46 ms, resolusi ≈ 21,5 Hz. */
+const FFT_SIZE = 2048;
+const HOP_SIZE = FFT_SIZE / 2;
+/** Median sepanjang waktu: 9 bingkai ≈ 210 ms. */
+const HARMONIC_FRAMES = 9;
+/** Median sepanjang frekuensi: 9 bin ≈ 190 Hz. */
+const PERCUSSIVE_BINS = 9;
 /**
- * Drum (kick, snare, hat) hampir selalu berada di tengah, jadi low-pass yang
- * memisahkan bass ikut membuangnya dan trek instrumen menjadi kopong. Bagian
- * tengah yang berupa transien pendek dikembalikan utuh, sementara vokal yang
- * berkelanjutan tetap tersaring karena tidak memicu deteksi transien.
+ * Sisa isi tengah yang dibiarkan lolos (−26 dB). Sedikit isi tengah membuat hasil
+ * terdengar lebih wajar; vokal yang tersisa tetap jauh di bawah ambang terdengar.
  */
-const TRANSIENT_FAST_MS = 4;
+const MASK_FLOOR = 0.02;
 /**
- * Acuan level harus jauh lebih pendek daripada jeda antar-pukulan. Dengan 180 ms
- * pukulan hat tiap 250 ms nyaris tidak pernah terlihat sebagai lonjakan, karena
- * acuannya masih tinggi dari pukulan sebelumnya.
+ * Mask dikuadratkan sebelum dipakai. Nada murni tetap menyisakan energi di beberapa
+ * bin di sekitarnya (kebocoran jendela Hann), sehingga rasio perkusif/harmonik
+ * untuk vokal tidak pernah benar-benar nol; mengkuadratkan menajamkan pemisahannya
+ * tanpa mengubah banyak pada drum yang memang lebar pita.
  */
-const TRANSIENT_SLOW_MS = 60;
-/** Berapa kali lipat di atas level rata-rata sebelum sebuah lonjakan dianggap drum. */
-const TRANSIENT_RATIO = 1.6;
-const DRUM_GAIN = 1.8;
-/**
- * Deteksi transien dilakukan per pita, bukan pada seluruh isi tengah: hat yang
- * lembut akan selalu kalah oleh bass dan vokal kalau diukur bersama, padahal di
- * pitanya sendiri ia menonjol jelas.
- */
-const BAND_SPLIT_HZ = 1500;
+const MASK_SHARPNESS = 2;
 
 /** PCM yang dijamin berbasis `ArrayBuffer`, bukan `SharedArrayBuffer`: hanya
  *  bentuk itu yang bisa langsung dipakai `copyToChannel` dan `Blob`. */
@@ -66,9 +70,9 @@ export type StereoPcm = {
 export type Separation = {
   sampleRate: number;
   length: number;
-  /** Isi kanal tengah: vokal (plus bass/kick yang ikut di tengah). */
+  /** Audio asli utuh (mono). Kanal kanan karaoke memakai ini tanpa dipotong. */
   vocal: Pcm;
-  /** Isi kanal samping + bass yang dikembalikan. */
+  /** Instrumen tanpa vokal: drum + bass + isi samping. */
   instrumental: Pcm;
   /** Puncak gabungan sebelum pembatasan; 1 berarti tidak ada penurunan gain. */
   peak: number;
@@ -76,82 +80,205 @@ export type Separation = {
   gain: number;
 };
 
-/** Biquad low-pass RBJ orde-2 dengan faktor kualitas Q. */
-function biquadLowpass(input: Float32Array, sampleRate: number, cutoff: number, q: number): Pcm {
-  const w0 = (2 * Math.PI * cutoff) / sampleRate;
-  const cos = Math.cos(w0);
-  const alpha = Math.sin(w0) / (2 * q);
-  const b0 = (1 - cos) / 2;
-  const b1 = 1 - cos;
-  const b2 = b0;
-  const a0 = 1 + alpha;
-  const a1 = -2 * cos;
-  const a2 = 1 - alpha;
+/* ------------------------------------------------------------------ */
+/* FFT                                                                 */
+/* ------------------------------------------------------------------ */
 
-  const out = new Float32Array(input.length);
-  let x1 = 0;
-  let x2 = 0;
-  let y1 = 0;
-  let y2 = 0;
-  for (let i = 0; i < input.length; i += 1) {
-    const x = input[i];
-    const y = (b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2) / a0;
-    out[i] = y;
-    x2 = x1;
-    x1 = x;
-    y2 = y1;
-    y1 = y;
+type Fft = {
+  size: number;
+  levels: number;
+  reverse: Uint32Array;
+  cos: Float64Array;
+  sin: Float64Array;
+};
+
+function createFft(size: number): Fft {
+  const levels = Math.round(Math.log2(size));
+  const reverse = new Uint32Array(size);
+  for (let i = 0; i < size; i += 1) {
+    let value = 0;
+    for (let bit = 0; bit < levels; bit += 1) value = (value << 1) | ((i >>> bit) & 1);
+    reverse[i] = value;
   }
-  return out;
-}
 
-/**
- * Dua biquad bertingkat = 24 dB/oktaf. Q-nya harus berbeda (0,5412 dan 1,3066)
- * untuk mendapatkan Butterworth orde-4: datar di passband. Kalau kedua tingkat
- * memakai Q yang sama, responsnya turun ~3 dB pada 0,75 × cutoff — bass 82 Hz
- * ikut melemah padahal seharusnya utuh.
- */
-const BUTTERWORTH_Q = [0.541_196_1, 1.306_562_96];
-
-function lowpass(input: Float32Array, sampleRate: number, cutoff: number): Pcm {
-  let out: Pcm = input as Pcm;
-  for (const q of BUTTERWORTH_Q) out = biquadLowpass(out, sampleRate, cutoff, q);
-  return out;
-}
-
-/**
- * Kembalikan bagian tengah yang berbentuk transien (drum) saja.
- *
- * Amplop cepat menangkap lonjakan, amplop lambat menjadi acuan level sesaat;
- * hanya lonjakan jauh di atas acuan yang dianggap pukulan drum. Vokal yang
- * berkelanjutan mengikuti acuan itu sehingga nyaris tidak ikut terbawa.
- */
-function percussiveCenter(mid: Float32Array, sampleRate: number): Pcm {
-  const fastRelease = Math.exp(-1 / (sampleRate * (TRANSIENT_FAST_MS / 1000)));
-  const slowAlpha = 1 - Math.exp(-1 / (sampleRate * (TRANSIENT_SLOW_MS / 1000)));
-  const out = new Float32Array(mid.length);
-  let fast = 0;
-  let slow = 0;
-
-  for (let i = 0; i < mid.length; i += 1) {
-    const magnitude = Math.abs(mid[i]);
-    fast = magnitude > fast ? magnitude : fast * fastRelease;
-    slow += (fast - slow) * slowAlpha;
-
-    const excess = fast - slow * TRANSIENT_RATIO;
-    if (excess <= 0) continue;
-
-    // 0 → tidak ada lonjakan, 1 → seluruh isi tengah saat itu adalah drum.
-    const amount = Math.min(1, excess / (fast + 1e-9)) * DRUM_GAIN;
-    out[i] = mid[i] * Math.min(1, amount);
+  const cos = new Float64Array(size / 2);
+  const sin = new Float64Array(size / 2);
+  for (let i = 0; i < size / 2; i += 1) {
+    cos[i] = Math.cos((2 * Math.PI * i) / size);
+    sin[i] = Math.sin((2 * Math.PI * i) / size);
   }
+  return { size, levels, reverse, cos, sin };
+}
+
+/** FFT radix-2 di tempat; `inverse` membalik tanda eksponen dan membagi ukuran. */
+function transform(fft: Fft, re: Float64Array, im: Float64Array, inverse: boolean): void {
+  const { size, reverse, cos, sin } = fft;
+
+  for (let i = 0; i < size; i += 1) {
+    const j = reverse[i];
+    if (j <= i) continue;
+    const reTmp = re[i];
+    const imTmp = im[i];
+    re[i] = re[j];
+    im[i] = im[j];
+    re[j] = reTmp;
+    im[j] = imTmp;
+  }
+
+  for (let span = 2; span <= size; span <<= 1) {
+    const half = span >> 1;
+    const step = size / span;
+    for (let start = 0; start < size; start += span) {
+      for (let k = 0; k < half; k += 1) {
+        const twiddle = k * step;
+        const wr = cos[twiddle];
+        const wi = inverse ? sin[twiddle] : -sin[twiddle];
+        const a = start + k;
+        const b = a + half;
+        const tr = re[b] * wr - im[b] * wi;
+        const ti = re[b] * wi + im[b] * wr;
+        re[b] = re[a] - tr;
+        im[b] = im[a] - ti;
+        re[a] += tr;
+        im[a] += ti;
+      }
+    }
+  }
+
+  if (inverse) {
+    for (let i = 0; i < size; i += 1) {
+      re[i] /= size;
+      im[i] /= size;
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Median kecil                                                        */
+/* ------------------------------------------------------------------ */
+
+/** Median dari `count` nilai pertama `values` (pengurutan di tempat). */
+function median(values: Float64Array, count: number): number {
+  for (let i = 1; i < count; i += 1) {
+    const value = values[i];
+    let j = i - 1;
+    while (j >= 0 && values[j] > value) {
+      values[j + 1] = values[j];
+      j -= 1;
+    }
+    values[j + 1] = value;
+  }
+  return count === 0 ? 0 : values[count >> 1];
+}
+
+/* ------------------------------------------------------------------ */
+/* Instrumen dari spektrogram                                          */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Susun ulang isi tengah tanpa bagian harmoniknya (vokal), lalu tambahkan isi
+ * samping pada level penuh. Hasilnya satu kanal mono untuk panning kiri.
+ */
+function spectralInstrumental(mid: Float32Array, side: Float32Array, sampleRate: number): Pcm {
+  const length = mid.length;
+  const out = new Float32Array(length);
+  const weight = new Float32Array(length);
+
+  const fft = createFft(FFT_SIZE);
+  const bins = FFT_SIZE / 2 + 1;
+  const reIn = new Float64Array(FFT_SIZE);
+  const imIn = new Float64Array(FFT_SIZE);
+  const reOut = new Float64Array(FFT_SIZE);
+  const imOut = new Float64Array(FFT_SIZE);
+  const window = new Float64Array(FFT_SIZE);
+  for (let i = 0; i < FFT_SIZE; i += 1) {
+    window[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / FFT_SIZE);
+  }
+
+  const history: Float64Array[] = [];
+  const scratch = new Float64Array(Math.max(HARMONIC_FRAMES, PERCUSSIVE_BINS));
+  const magnitudes = new Float64Array(bins);
+
+  const setMasked = (bin: number, keep: number): void => {
+    reOut[bin] = reIn[bin] * keep;
+    imOut[bin] = imIn[bin] * keep;
+  };
+
+  const half = (PERCUSSIVE_BINS - 1) / 2;
+
+  for (let start = 0; start < length; start += HOP_SIZE) {
+    for (let i = 0; i < FFT_SIZE; i += 1) {
+      const index = start + i;
+      reIn[i] = index < length ? mid[index] * window[i] : 0;
+      imIn[i] = 0;
+    }
+    transform(fft, reIn, imIn, false);
+
+    for (let bin = 0; bin < bins; bin += 1) {
+      magnitudes[bin] = Math.hypot(reIn[bin], imIn[bin]);
+    }
+    history.push(Float64Array.from(magnitudes));
+    if (history.length > HARMONIC_FRAMES) history.shift();
+
+    for (let bin = 0; bin < bins; bin += 1) {
+      for (let frame = 0; frame < history.length; frame += 1) scratch[frame] = history[frame][bin];
+      const harmonic = median(scratch, history.length);
+
+      let count = 0;
+      for (let offset = -half; offset <= half; offset += 1) {
+        const index = Math.min(bins - 1, Math.max(0, bin + offset));
+        scratch[count] = magnitudes[index];
+        count += 1;
+      }
+      const percussive = median(scratch, count);
+
+      const harmonicEnergy = harmonic * harmonic;
+      const percussiveEnergy = percussive * percussive;
+      let keep =
+        harmonicEnergy + percussiveEnergy > 0
+          ? percussiveEnergy / (harmonicEnergy + percussiveEnergy)
+          : 0.5;
+
+      // Bass bukan vokal: isi tengah di bawah cutoff selalu dipertahankan, dengan
+      // transisi halus sampai dua kali cutoff agar tidak ada garis patah di spektrum.
+      const frequency = (bin * sampleRate) / FFT_SIZE;
+      if (frequency <= BASS_CUTOFF_HZ) {
+        keep = 1;
+      } else if (frequency < BASS_CUTOFF_HZ * 2) {
+        const blend = (frequency - BASS_CUTOFF_HZ) / BASS_CUTOFF_HZ;
+        keep += (1 - keep) * (1 - blend);
+      }
+
+      keep = Math.max(MASK_FLOOR, Math.pow(keep, MASK_SHARPNESS));
+      setMasked(bin, keep);
+      if (bin > 0 && bin < bins - 1) setMasked(FFT_SIZE - bin, keep);
+    }
+
+    transform(fft, reOut, imOut, true);
+
+    for (let i = 0; i < FFT_SIZE; i += 1) {
+      const index = start + i;
+      if (index >= length) break;
+      out[index] += reOut[i] * window[i];
+      weight[index] += window[i] * window[i];
+    }
+  }
+
+  for (let i = 0; i < length; i += 1) {
+    const scale = weight[i] > 1e-8 ? 1 / weight[i] : 0;
+    out[i] = out[i] * scale + side[i] * SIDE_GAIN;
+  }
+
   return out;
 }
 
+/* ------------------------------------------------------------------ */
+/* API publik                                                          */
+/* ------------------------------------------------------------------ */
+
 /**
- * Pisahkan satu blok PCM stereo menjadi trek vokal (tengah) dan instrumen
- * (samping + bass + transien tengah). Fungsi murni: tidak menyentuh DOM, jadi
- * bisa diuji langsung.
+ * Pisahkan satu blok PCM stereo menjadi audio penuh (mono) dan instrumen tanpa
+ * vokal. Fungsi murni: tidak menyentuh DOM, jadi bisa diuji langsung.
  */
 export function separate(left: Float32Array, right: Float32Array, sampleRate: number): Separation {
   const length = Math.min(left.length, right.length);
@@ -165,28 +292,16 @@ export function separate(left: Float32Array, right: Float32Array, sampleRate: nu
     side[i] = (l - r) / 2;
   }
 
-  const bass = lowpass(mid, sampleRate, BASS_CUTOFF_HZ);
-  const upToSplit = lowpass(mid, sampleRate, BAND_SPLIT_HZ);
-  const lowMid = new Float32Array(length);
-  const high = new Float32Array(length);
-  for (let i = 0; i < length; i += 1) {
-    lowMid[i] = upToSplit[i] - bass[i];
-    high[i] = mid[i] - upToSplit[i];
-  }
-  const drumLow = percussiveCenter(lowMid, sampleRate);
-  const drumHigh = percussiveCenter(high, sampleRate);
-  const instrumental = new Float32Array(length);
+  const instrumental = spectralInstrumental(mid, side, sampleRate);
 
+  // Satu gain untuk kedua trek: keseimbangan audio penuh/instrumen tetap, hanya
+  // level keseluruhan yang turun bila hasilnya akan melewati 0 dBFS.
   let peak = 0;
   for (let i = 0; i < length; i += 1) {
-    const value = side[i] * SIDE_GAIN + bass[i] + drumLow[i] + drumHigh[i];
-    instrumental[i] = value;
-    const magnitude = Math.max(Math.abs(mid[i]), Math.abs(value));
+    const magnitude = Math.max(Math.abs(mid[i]), Math.abs(instrumental[i]));
     if (magnitude > peak) peak = magnitude;
   }
 
-  // Satu gain untuk kedua trek: keseimbangan vokal/instrumen tetap, hanya
-  // level keseluruhan yang turun bila hasilnya akan melewati 0 dBFS.
   const gain = peak > 1 ? 1 / peak : 1;
   if (gain < 1) {
     for (let i = 0; i < length; i += 1) {
@@ -198,7 +313,7 @@ export function separate(left: Float32Array, right: Float32Array, sampleRate: nu
   return { sampleRate, length, vocal: mid, instrumental, peak, gain };
 }
 
-/** Panning keras: instrumen hanya di kiri, vokal hanya di kanan. */
+/** Panning keras: instrumen hanya di kiri, audio penuh hanya di kanan. */
 export function toKaraokeStereo(separation: Separation): StereoPcm {
   return {
     left: separation.instrumental,
