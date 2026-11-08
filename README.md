@@ -50,6 +50,13 @@ Runtime di proses utama Electron: model 166 MB diunduh sekali ke folder data apl
 pertama, diverifikasi SHA-256, lalu berjalan sepenuhnya offline — audio tidak pernah dikirim keluar.
 Model ini untuk pemakaian pribadi non-komersial.
 
+Mode kedua, **Gabung 2 berkas**, dipakai kalau instrumen sudah tersedia sebagai berkas sendiri:
+unggah **berkas utama** (audio penuh, atau video) dan **audio instrumen**, lalu tekan **Proses**.
+Tidak ada ekstraksi atau pemisahan otomatis di mode ini — kanal kanan memakai audio berkas utama
+apa adanya, kanal kiri memakai berkas instrumen. Hasilnya tetap **MP4** bila berkas utama video dan
+**MP3** bila audio. Durasi mengikuti berkas utama: instrumen yang lebih pendek diisi senyap dan yang
+lebih panjang dipotong, dengan pemberitahuan di panel Sumber.
+
 Kalau model belum ada dan unduhannya gagal (mis. tanpa internet), aplikasi otomatis kembali ke
 pemisahan cepat tanpa model: isi samping pada level penuh, ditambah bass (low-pass 110 Hz, Butterworth
 orde-4) dan drum yang dipulihkan dari kanal tengah. Jalur cadangan itu punya batasan bawaan — instrumen

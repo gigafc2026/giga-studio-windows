@@ -57,8 +57,46 @@ p {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
+  flex-wrap: wrap;
   padding-bottom: 14px;
   border-bottom: 1px solid var(--line);
+}
+
+/* Dua baris tombol unggah: satu untuk tiap mode. */
+.pick-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.pick-name {
+  max-width: 220px;
+  overflow-wrap: anywhere;
+}
+
+/* Pemilih mode di bawah header. */
+.modes {
+  display: flex;
+  gap: 6px;
+  margin-top: 14px;
+}
+
+.modes .mode {
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.modes .mode.active {
+  border-color: rgba(139, 123, 255, 0.45);
+  background: rgba(139, 123, 255, 0.16);
+  color: #c4b8ff;
+  font-weight: 600;
 }
 
 .row {

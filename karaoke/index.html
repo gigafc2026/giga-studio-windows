@@ -14,26 +14,52 @@
     <header class="topbar">
       <div>
         <h1>Karaoke Maker</h1>
-        <p class="muted">
+        <p class="muted" id="header-hint">
           Ekstrak audio, pisahkan instrumen, lalu panning instrumen ke kiri dan audio asli utuh ke
           kanan.
         </p>
       </div>
-      <div class="row">
-        <button id="pick" type="button">Pilih berkas</button>
-        <input
-          id="file"
-          class="hidden"
-          type="file"
-          accept="audio/*,video/*,.mp3,.wav,.mp4,.webm,.mov,.m4v"
-        />
+      <div class="pick-rows">
+        <div class="row" id="auto-picks">
+          <button id="pick" type="button">Pilih berkas</button>
+        </div>
+        <div class="row hidden" id="merge-picks">
+          <button id="pick-main" class="ghost" type="button">1 · Berkas utama</button>
+          <span id="main-name" class="muted pick-name">audio/video · belum dipilih</span>
+          <button id="pick-inst" class="ghost" type="button">2 · Audio instrumen</button>
+          <span id="inst-name" class="muted pick-name">audio · belum dipilih</span>
+          <button id="merge-run" type="button" disabled>Proses</button>
+        </div>
       </div>
+      <input
+        id="file"
+        class="hidden"
+        type="file"
+        accept="audio/*,video/*,.mp3,.wav,.mp4,.webm,.mov,.m4v"
+      />
+      <input
+        id="file-main"
+        class="hidden"
+        type="file"
+        accept="audio/*,video/*,.mp3,.wav,.mp4,.webm,.mov,.m4v"
+      />
+      <input
+        id="file-inst"
+        class="hidden"
+        type="file"
+        accept="audio/*,.mp3,.wav,.m4a,.aac,.flac,.ogg,.opus"
+      />
     </header>
+
+    <div class="modes" role="group" aria-label="Mode kerja">
+      <button id="mode-auto" class="mode active" type="button">Pisah otomatis</button>
+      <button id="mode-merge" class="mode" type="button">Gabung 2 berkas</button>
+    </div>
 
     <p id="alert" class="alert hidden" role="status"></p>
 
     <section id="drop" class="drop card">
-      <p class="muted">
+      <p class="muted" id="drop-hint">
         Tarik berkas <strong>audio</strong> (MP3/WAV) atau <strong>video</strong> (MP4/WebM/MOV) ke
         sini, atau pakai tombol <strong>Pilih berkas</strong>.
       </p>
@@ -46,14 +72,26 @@
         <video id="video" class="preview hidden" playsinline muted></video>
 
         <ol class="steps">
-          <li id="step-audio"><span class="tag">1</span> Ekstrak audio <em id="state-audio">menunggu</em></li>
+          <li id="step-audio">
+            <span class="tag">1</span>
+            <span id="label-audio">Ekstrak audio</span>
+            <em id="state-audio">menunggu</em>
+          </li>
           <li id="step-split">
-            <span class="tag">2</span> Pisahkan instrumen dari audio <em id="state-split">menunggu</em>
+            <span class="tag">2</span>
+            <span id="label-split">Pisahkan instrumen dari audio</span>
+            <em id="state-split">menunggu</em>
           </li>
           <li id="step-pan">
-            <span class="tag">3</span> Panning instrumen L / audio penuh R <em id="state-pan">menunggu</em>
+            <span class="tag">3</span>
+            <span id="label-pan">Panning instrumen L / audio penuh R</span>
+            <em id="state-pan">menunggu</em>
           </li>
-          <li id="step-render"><span class="tag">4</span> Render hasil <em id="state-render">menunggu</em></li>
+          <li id="step-render">
+            <span class="tag">4</span>
+            <span id="label-render">Render hasil</span>
+            <em id="state-render">menunggu</em>
+          </li>
         </ol>
 
         <div class="row">
@@ -82,8 +120,9 @@
         </div>
         <p class="muted">
           Kanal kanan berisi <strong>audio asli utuh</strong> — vokal, musik, semuanya, tanpa dipotong.
-          Kanal kiri berisi instrumen hasil pemisahan; sisa vokal kecil masih mungkin terdengar
-          karena pemisahan ini tidak memakai model AI. Pakai <strong>Putar audio penuh</strong> dan
+          Kanal kiri berisi instrumen: hasil pemisahan model AI di mode <strong>Pisah otomatis</strong>,
+          atau berkas audio instrumen yang Anda unggah sendiri di mode
+          <strong>Gabung 2 berkas</strong>. Pakai <strong>Putar audio penuh</strong> dan
           <strong>Putar instrumen</strong> untuk membandingkan keduanya.
         </p>
 

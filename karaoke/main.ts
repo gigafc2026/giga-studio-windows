@@ -1,5 +1,6 @@
 import { Mp3Encoder } from '@breezystack/lamejs';
 import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
+import { downmix, mergeTwoTracks } from './merge';
 import {
   separate,
   toKaraokeStereo,
@@ -11,16 +12,19 @@ import {
 /**
  * Jendela Karaoke Maker.
  *
- * Alur lengkapnya, sesuai urutan di panel "Sumber":
+ * Ada dua mode, keduanya berakhir di langkah yang sama:
  *
- *  1. Audio diekstrak dari berkas sumber. Untuk video, Chromium yang mengambil
- *     trek audionya; untuk MP3/WAV seluruh berkas didekode. Semua lewat
- *     `decodeAudioData`, jadi hasilnya PCM 44,1 kHz stereo di memori.
- *  2. PCM itu dipisah oleh `separate()`: audio penuh (mid apa adanya) dan
- *     instrumen (isi samping + bass + drum yang dipulihkan dari tengah).
+ *  - **Pisah otomatis** (satu berkas): audio diekstrak dari audio/video lalu
+ *    dipisah model htdemucs (`separateWithModel`), dengan `separate()` sebagai
+ *    cadangan tanpa model.
+ *  - **Gabung 2 berkas**: pengguna mengunggah sendiri berkas utama (audio penuh
+ *    atau video) dan berkas audio instrumen. Tidak ada ekstraksi otomatis di
+ *    jalur ini: kanal kanan memakai audio berkas utama apa adanya, kanal kiri
+ *    memakai berkas instrumen (`mergeTwoTracks`).
+ *
  *  3. Panning keras: instrumen → kanal kiri, audio penuh → kanal kanan.
- *  4. Hasilnya dirender kembali: MP3 bila sumbernya audio, MP4 (video asli +
- *     audio karaoke stereo) bila sumbernya video.
+ *  4. Render: MP3 bila berkas utama audio, MP4 (video asli + audio karaoke
+ *     stereo) bila berkas utama video.
  *
  * Tidak ada berkas yang dikirim keluar. Ekspor memakai dialog "Simpan sebagai"
  * desktop lewat `window.giga`, sama seperti mode lain di Giga Studio.
@@ -48,6 +52,19 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getEl
 
 const pickButton = $<HTMLButtonElement>('pick');
 const fileInput = $<HTMLInputElement>('file');
+const autoPicks = $('auto-picks');
+const mergePicks = $('merge-picks');
+const pickMainButton = $<HTMLButtonElement>('pick-main');
+const fileMainInput = $<HTMLInputElement>('file-main');
+const pickInstButton = $<HTMLButtonElement>('pick-inst');
+const fileInstInput = $<HTMLInputElement>('file-inst');
+const mergeRunButton = $<HTMLButtonElement>('merge-run');
+const mainName = $('main-name');
+const instName = $('inst-name');
+const modeAutoButton = $<HTMLButtonElement>('mode-auto');
+const modeMergeButton = $<HTMLButtonElement>('mode-merge');
+const dropHint = $('drop-hint');
+const headerHint = $('header-hint');
 const dropZone = $('drop');
 const alertBox = $('alert');
 const sourceBox = $('source');
@@ -67,6 +84,10 @@ const waveInst = $<HTMLCanvasElement>('wave-inst');
 
 let audioContext: AudioContext | null = null;
 let loaded: Loaded | null = null;
+type Mode = 'auto' | 'merge';
+let mode: Mode = 'auto';
+let mergeMain: File | null = null;
+let mergeInstrument: File | null = null;
 type PreviewTarget = 'karaoke' | 'vocal' | 'instrumental';
 let preview: { node: AudioBufferSourceNode; startedAt: number; target: PreviewTarget } | null =
   null;
@@ -127,6 +148,9 @@ function setProgress(fraction: number | null): void {
 
 function setBusy(busy: boolean): void {
   pickButton.disabled = busy;
+  pickMainButton.disabled = busy;
+  pickInstButton.disabled = busy;
+  mergeRunButton.disabled = busy || !mergeMain || !mergeInstrument;
   playButton.disabled = busy || !loaded;
   playVocalButton.disabled = busy || !loaded;
   playInstButton.disabled = busy || !loaded;
@@ -178,6 +202,82 @@ function clearWaves(): void {
     const board = canvas.getContext('2d');
     board?.clearRect(0, 0, canvas.width, canvas.height);
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* Mode: pisah otomatis / gabung dua berkas                            */
+/* ------------------------------------------------------------------ */
+
+/** Label langkah berbeda per mode: mode gabung tidak mengekstrak apa pun. */
+const STEP_LABELS: Record<Mode, Record<StepName, string>> = {
+  auto: {
+    audio: 'Ekstrak audio',
+    split: 'Pisahkan instrumen dari audio',
+    pan: 'Panning instrumen L / audio penuh R',
+    render: 'Render hasil',
+  },
+  merge: {
+    audio: 'Muat berkas utama (audio/video)',
+    split: 'Muat audio instrumen',
+    pan: 'Panning instrumen L / audio penuh R',
+    render: 'Render hasil',
+  },
+};
+
+const HEADER_HINTS: Record<Mode, string> = {
+  auto: 'Ekstrak audio, pisahkan instrumen, lalu panning instrumen ke kiri dan audio asli utuh ke kanan.',
+  merge:
+    'Unggah berkas utama (audio/video) dan audio instrumen: instrumen ke kiri, audio utama utuh ke kanan.',
+};
+
+const DROP_HINTS: Record<Mode, string> = {
+  auto: 'Tarik berkas audio (MP3/WAV) atau video (MP4/WebM/MOV) ke sini, atau pakai tombol Pilih berkas.',
+  merge:
+    'Tarik dua berkas ke sini: berkas utama (audio/video) lalu audio instrumen. Bisa juga lewat tombol di atas.',
+};
+
+function applyModeCopy(): void {
+  for (const step of ['audio', 'split', 'pan', 'render'] as const) {
+    $(`label-${step}`).textContent = STEP_LABELS[mode][step];
+  }
+  headerHint.textContent = HEADER_HINTS[mode];
+  dropHint.textContent = DROP_HINTS[mode];
+}
+
+function updateMergeNames(): void {
+  mainName.textContent = mergeMain
+    ? `${mergeMain.name} · ${formatSize(mergeMain.size)}`
+    : 'audio/video · belum dipilih';
+  instName.textContent = mergeInstrument
+    ? `${mergeInstrument.name} · ${formatSize(mergeInstrument.size)}`
+    : 'audio · belum dipilih';
+  mergeRunButton.disabled = !mergeMain || !mergeInstrument;
+}
+
+function setMode(next: Mode): void {
+  if (mode === next) return;
+  mode = next;
+  releaseLoaded();
+  setAlert('');
+  setStatus('');
+  resetSteps();
+  mergeMain = null;
+  mergeInstrument = null;
+  updateMergeNames();
+  modeAutoButton.classList.toggle('active', mode === 'auto');
+  modeMergeButton.classList.toggle('active', mode === 'merge');
+  autoPicks.classList.toggle('hidden', mode !== 'auto');
+  mergePicks.classList.toggle('hidden', mode !== 'merge');
+  exportButton.textContent = 'Ekspor';
+  exportHint.textContent = 'Pilih berkas dulu.';
+  applyModeCopy();
+}
+
+/** Satu berkas video selalu jadi berkas utama; audio mengisi slot yang kosong. */
+function assignMergeFile(file: File): void {
+  if (kindOf(file) === 'video' || !mergeMain) mergeMain = file;
+  else mergeInstrument = file;
+  updateMergeNames();
 }
 
 /* ------------------------------------------------------------------ */
@@ -334,6 +434,157 @@ async function separateWithModel(
   }
 
   return { sampleRate, length, vocal, instrumental, peak, gain };
+}
+
+/**
+ * Mode "Gabung 2 berkas": berkas utama menyumbang kanal kanan (audio utuh, dan
+ * gambarnya untuk MP4), berkas instrumen menyumbang kanal kiri. Tidak ada
+ * pemisahan otomatis di jalur ini.
+ */
+async function loadMergeFiles(): Promise<void> {
+  const mainFile = mergeMain;
+  const instrumentFile = mergeInstrument;
+  if (!mainFile || !instrumentFile) return;
+
+  releaseLoaded();
+  setAlert('');
+  setStatus('');
+  resetSteps();
+  setBusy(true);
+  sourceBox.innerHTML = '';
+
+  const kind = kindOf(mainFile);
+  if (mainFile.size > LIMITS[kind]) {
+    setStep('audio', 'fail');
+    setAlert(
+      `Berkas utama ${formatSize(mainFile.size)} melebihi batas ${kind === 'video' ? '500 MB' : '100 MB'}.`,
+      'error',
+    );
+    setBusy(false);
+    return;
+  }
+  if (instrumentFile.size > LIMITS.audio) {
+    setStep('split', 'fail');
+    setAlert(`Audio instrumen ${formatSize(instrumentFile.size)} melebihi batas 100 MB.`, 'error');
+    setBusy(false);
+    return;
+  }
+
+  const title = document.createElement('strong');
+  title.textContent = mainFile.name;
+  const meta = document.createElement('span');
+  meta.className = 'muted';
+  meta.textContent = `${kind === 'video' ? 'Video' : 'Audio'} · ${formatSize(mainFile.size)}`;
+  const second = document.createElement('span');
+  second.className = 'muted';
+  second.textContent = `Instrumen: ${instrumentFile.name} · ${formatSize(instrumentFile.size)}`;
+  sourceBox.append(title, meta, second);
+
+  const url = URL.createObjectURL(mainFile);
+  let context = audioContext;
+  try {
+    context ??= new AudioContext({ sampleRate: 44_100 });
+    audioContext = context;
+    if (context.state === 'suspended') await context.resume();
+  } catch (error) {
+    URL.revokeObjectURL(url);
+    setAlert(
+      `Perangkat audio tidak bisa dibuka: ${error instanceof Error ? error.message : error}`,
+      'error',
+    );
+    setBusy(false);
+    return;
+  }
+
+  try {
+    setStep('audio', 'run', 'membaca audio berkas utama…');
+    const mainBuffer = await context.decodeAudioData(await mainFile.arrayBuffer()).catch(() => {
+      throw new Error(
+        kind === 'video'
+          ? 'Trek audio video ini tidak bisa dibaca. Pastikan videonya punya audio (MP4/WebM/MOV dengan AAC atau Opus).'
+          : 'Audio berkas utama tidak bisa didekode. Format yang didukung: MP3 dan WAV.',
+      );
+    });
+    setStep('audio', 'done', `${formatTime(mainBuffer.duration)} · ${mainBuffer.sampleRate / 1000} kHz`);
+
+    if (kind === 'video') {
+      video.src = url;
+      video.classList.remove('hidden');
+      await new Promise<void>((resolve, reject) => {
+        video.onloadedmetadata = () => resolve();
+        video.onerror = () => reject(new Error('Video tidak bisa dibuka di jendela ini.'));
+      });
+      video.currentTime = 0;
+    }
+
+    setStep('split', 'run', 'membaca audio instrumen…');
+    const instrumentBuffer = await context
+      .decodeAudioData(await instrumentFile.arrayBuffer())
+      .catch(() => {
+        throw new Error('Audio instrumen tidak bisa didekode. Format yang didukung: MP3 dan WAV.');
+      });
+    setStep(
+      'split',
+      'done',
+      `${formatTime(instrumentBuffer.duration)} · ${instrumentBuffer.sampleRate / 1000} kHz`,
+    );
+
+    const { separation, report } = mergeTwoTracks(
+      downmix(mainBuffer),
+      downmix(instrumentBuffer),
+      mainBuffer.sampleRate,
+    );
+
+    setStep('pan', 'run');
+    const stereo = toKaraokeStereo(separation);
+    setStep('pan', 'done', 'instrumen kiri · audio penuh kanan');
+
+    setStep('render', 'wait', 'siap');
+    drawWave(waveVocal, separation.vocal);
+    drawWave(waveInst, separation.instrumental);
+
+    loaded = {
+      file: mainFile,
+      kind,
+      url,
+      sampleRate: stereo.sampleRate,
+      length: stereo.left.length,
+      duration: mainBuffer.duration,
+      separation,
+      stereo,
+    };
+
+    if (report.missingSeconds > 0.25) {
+      setAlert(
+        `Audio instrumen lebih pendek ${report.missingSeconds.toFixed(2)} detik; bagian akhir kanal ` +
+          'kiri berisi senyap.',
+      );
+    } else if (report.trimmedSeconds > 0.25) {
+      setAlert(
+        `Audio instrumen lebih panjang ${report.trimmedSeconds.toFixed(2)} detik; kelebihannya ` +
+          'dipotong karena durasi mengikuti berkas utama.',
+      );
+    }
+    if (separation.gain < 1) {
+      setStatus(
+        `Level diturunkan ${(20 * Math.log10(separation.gain)).toFixed(1)} dB agar tidak clipping.`,
+      );
+    }
+
+    exportHint.textContent =
+      kind === 'video' ? 'Hasil: MP4 (video asli + audio karaoke stereo).' : 'Hasil: MP3 192 kbps stereo.';
+    exportButton.textContent = kind === 'video' ? 'Ekspor .mp4' : 'Ekspor .mp3';
+    playButton.disabled = false;
+    exportButton.disabled = false;
+  } catch (error) {
+    URL.revokeObjectURL(url);
+    setAlert(error instanceof Error ? error.message : String(error), 'error');
+    for (const step of ['audio', 'split', 'pan'] as const) {
+      if ($(`step-${step}`).classList.contains('run')) setStep(step, 'fail');
+    }
+  } finally {
+    setBusy(false);
+  }
 }
 
 async function loadFile(file: File): Promise<void> {
@@ -916,6 +1167,28 @@ fileInput.addEventListener('change', () => {
   if (file) void loadFile(file);
 });
 
+modeAutoButton.addEventListener('click', () => setMode('auto'));
+modeMergeButton.addEventListener('click', () => setMode('merge'));
+
+pickMainButton.addEventListener('click', () => fileMainInput.click());
+fileMainInput.addEventListener('change', () => {
+  const file = fileMainInput.files?.[0];
+  fileMainInput.value = '';
+  if (file) assignMergeFile(file);
+});
+
+pickInstButton.addEventListener('click', () => fileInstInput.click());
+fileInstInput.addEventListener('change', () => {
+  const file = fileInstInput.files?.[0];
+  fileInstInput.value = '';
+  if (file) {
+    mergeInstrument = file;
+    updateMergeNames();
+  }
+});
+
+mergeRunButton.addEventListener('click', () => void loadMergeFiles());
+
 for (const type of ['dragenter', 'dragover'] as const) {
   dropZone.addEventListener(type, (event) => {
     event.preventDefault();
@@ -930,7 +1203,21 @@ for (const type of ['dragleave', 'dragend'] as const) {
 dropZone.addEventListener('drop', (event) => {
   event.preventDefault();
   dropZone.classList.remove('active');
-  const file = event.dataTransfer?.files?.[0];
+  const files = Array.from(event.dataTransfer?.files ?? []);
+  if (files.length === 0) return;
+
+  if (mode === 'merge') {
+    // Mode gabung butuh dua berkas; proses tetap menunggu tombol Proses.
+    for (const file of files) assignMergeFile(file);
+    setStatus(
+      mergeMain && mergeInstrument
+        ? 'Kedua berkas siap. Tekan Proses untuk menggabungkannya.'
+        : 'Tambahkan satu berkas lagi, lalu tekan Proses.',
+    );
+    return;
+  }
+
+  const file = files[0];
   if (file) void loadFile(file);
 });
 
@@ -956,3 +1243,6 @@ window.addEventListener('resize', () => {
 window.addEventListener('beforeunload', () => {
   if (loaded) URL.revokeObjectURL(loaded.url);
 });
+
+applyModeCopy();
+updateMergeNames();
