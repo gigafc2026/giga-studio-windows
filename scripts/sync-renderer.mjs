@@ -15,6 +15,7 @@
 import { cp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { patchAudioExport } from './patch-audio-export.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const source = path.resolve(
@@ -25,6 +26,7 @@ const SHARED = ['src', 'public', 'index.html'];
 const OVERRIDES = [
   ['overrides/save.ts', 'src/lib/save.ts'],
   ['overrides/electron.d.ts', 'src/electron.d.ts'],
+  ['overrides/audio-mp3.ts', 'src/lib/audio-mp3.ts'],
 ];
 
 /**
@@ -93,6 +95,30 @@ async function stripFamilyMonitoring() {
   return FAMILY_FILES;
 }
 
+/**
+ * Mode Audio mengekspor MP3 (CBR 320 kbps, 44,1 kHz, stereo), bukan WAV.
+ * Encoder-nya ada di `overrides/audio-mp3.ts`; di sini hanya pemanggilannya
+ * yang dialihkan agar komponen AudioEditor tidak perlu diduplikasi.
+ */
+async function applyAudioExportPatch() {
+  const target = path.join(root, 'src', 'components', 'AudioEditor.tsx');
+  const source = await readFile(target, 'utf8');
+  const patched = patchAudioExport(source);
+  if (patched !== source) await writeFile(target, patched, 'utf8');
+
+  const leftovers = ['encodeWav', '.wav`', 'berkas WAV', 'diekspor sebagai WAV'].filter(
+    (marker) => patched.includes(marker),
+  );
+  if (leftovers.length > 0) {
+    console.error(
+      `Ekspor audio masih memakai ${leftovers.join(', ')} di src/components/AudioEditor.tsx.\n` +
+        'Perbarui scripts/patch-audio-export.mjs sebelum build.',
+    );
+    process.exit(1);
+  }
+  return 'src/lib/audio-mp3.ts';
+}
+
 if (!(await exists(path.join(source, 'src', 'App.tsx')))) {
   console.error(
     `Renderer tidak ditemukan di ${source}.\n` +
@@ -117,8 +143,10 @@ for (const [from, to] of OVERRIDES) {
 }
 
 const removedFamily = await stripFamilyMonitoring();
+const patchedAudio = await applyAudioExportPatch();
 
 const files = await countFiles(path.join(root, 'src'));
 console.log(`Renderer disinkronkan dari ${source} (${files} berkas di src/).`);
 console.log(`Override Windows: ${OVERRIDES.map(([, to]) => to).join(', ')}`);
 console.log(`Pemantauan keluarga dibuang: ${removedFamily.join(', ')}`);
+console.log(`Ekspor Audio: MP3 CBR 320 kbps · 44,1 kHz · stereo (${patchedAudio})`);

@@ -40,7 +40,7 @@ waktu, volume 0–200% + fade in/out, sertakan/tanpa audio asli, 480p/720p/1080p
 pembatalan, Spasi dan ← → untuk navigasi frame.
 
 **Mode Audio** — MP3/WAV didekode lokal, gelombang dengan playhead dan klik-seek, volume
-0–200%, fade in/out dengan pratinjau langsung, ekspor WAV 16-bit lossless.
+0–200%, fade in/out dengan pratinjau langsung, ekspor **MP3 CBR 320 kbps, 44,1 kHz, stereo**.
 
 **Karaoke Maker** — jendela terpisah (menu **Berkas → Karaoke Maker…**, `Ctrl+K`): audio
 diekstrak dari MP3/WAV atau dari trek audio sebuah video (MP4/WebM/MOV), lalu di-panning keras:
@@ -117,7 +117,9 @@ electron/main.ts        window, menu, protokol app://, IPC simpan berkas
 electron/preload.cjs    contextBridge: saveFile, revealFile, readFile, appInfo, separateKaraoke
 overrides/save.ts       ekspor: dialog native (Electron) → share sheet (Android) → unduhan (web)
 overrides/electron.d.ts tipe window.giga
+overrides/audio-mp3.ts  encoder MP3 mode Audio (CBR 320 kbps · 44,1 kHz · stereo)
 scripts/sync-renderer.mjs  salin renderer dari giga-studio-android
+scripts/patch-audio-export.mjs  alihkan ekspor AudioEditor dari WAV ke MP3 saat sync
 scripts/test-karaoke-separation.mjs  uji objektif pemisahan vokal/instrumen (npm run test:karaoke)
 src/                    hasil sync (tidak di-commit)
 karaoke/                jendela Karaoke Maker: halaman + pemisahan + ekspor MP3/MP4
@@ -140,7 +142,12 @@ electron-builder.yml    konfigurasi installer NSIS
   referensinya dari salinan renderer, lalu berhenti bila masih ada sisa — jadi build
   Windows tidak pernah memuat UI pemantauan itu.
 - Pengodean MP3 memakai `@breezystack/lamejs` (port LAME dalam JavaScript), dengan pengaturan
-  ekspor CBR 320 kbps, 44,1 kHz, dua kanal (stereo).
+  ekspor CBR 320 kbps, 44,1 kHz, dua kanal (stereo). Itu berlaku untuk mode Audio (berkas
+  `giga-audio-*.mp3`) dan hasil audio Karaoke Maker.
+- `src/` tidak memuat perubahan ekspor MP3 ini: `npm run sync` menimpa `AudioEditor.tsx` dan
+  `audio.ts` dari repo Android, lalu `scripts/patch-audio-export.mjs` mengalihkan pemanggilan
+  WAV ke `src/lib/audio-mp3.ts`. Bila pola renderer berubah, sync berhenti dengan pesan jelas
+  alih-alih diam-diam kembali mengekspor WAV.
 - Verifikasi saat ini: `npm run typecheck` dan `npm run build` lolos untuk renderer + main
   process. Installer dan GUI belum dijalankan di mesin Windows sungguhan, jadi uji
   pasang/ekspor di Windows masih perlu.
