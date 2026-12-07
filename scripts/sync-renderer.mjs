@@ -106,9 +106,14 @@ async function applyAudioExportPatch() {
   const patched = patchAudioExport(source);
   if (patched !== source) await writeFile(target, patched, 'utf8');
 
-  const leftovers = ['encodeWav', '.wav`', 'berkas WAV', 'diekspor sebagai WAV'].filter(
-    (marker) => patched.includes(marker),
-  );
+  const leftovers = [
+    'encodeWav',
+    '.wav',
+    '(WAV)',
+    'Ekspor WAV',
+    'Menyusun berkas WAV',
+    'diekspor sebagai WAV',
+  ].filter((marker) => patched.includes(marker));
   if (leftovers.length > 0) {
     console.error(
       `Ekspor audio masih memakai ${leftovers.join(', ')} di src/components/AudioEditor.tsx.\n` +
