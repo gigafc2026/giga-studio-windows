@@ -572,7 +572,9 @@ async function loadMergeFiles(): Promise<void> {
     }
 
     exportHint.textContent =
-      kind === 'video' ? 'Hasil: MP4 (video asli + audio karaoke stereo).' : 'Hasil: MP3 192 kbps stereo.';
+      kind === 'video'
+        ? 'Hasil: MP4 (video asli + audio karaoke stereo).'
+        : 'Hasil: MP3 CBR 320 kbps · 44,1 kHz · stereo.';
     exportButton.textContent = kind === 'video' ? 'Ekspor .mp4' : 'Ekspor .mp3';
     playButton.disabled = false;
     exportButton.disabled = false;
@@ -713,7 +715,9 @@ async function loadFile(file: File): Promise<void> {
     }
 
     exportHint.textContent =
-      kind === 'video' ? 'Hasil: MP4 (video asli + audio karaoke stereo).' : 'Hasil: MP3 192 kbps stereo.';
+      kind === 'video'
+        ? 'Hasil: MP4 (video asli + audio karaoke stereo).'
+        : 'Hasil: MP3 CBR 320 kbps · 44,1 kHz · stereo.';
     exportButton.textContent = kind === 'video' ? 'Ekspor .mp4' : 'Ekspor .mp3';
     playButton.disabled = false;
     exportButton.disabled = false;
@@ -760,6 +764,11 @@ async function save(blob: Blob, filename: string): Promise<void> {
 /* MP3 (sumber audio)                                                  */
 /* ------------------------------------------------------------------ */
 
+/** Pengaturan berkas MP3 hasil ekspor: CBR 320 kbps, 44,1 kHz, stereo. */
+const MP3_BITRATE_KBPS = 320;
+const MP3_SAMPLE_RATE = 44_100;
+const MP3_CHANNELS = 2;
+
 function toInt16(input: Float32Array): Int16Array {
   const out = new Int16Array(input.length);
   for (let i = 0; i < input.length; i += 1) {
@@ -770,9 +779,13 @@ function toInt16(input: Float32Array): Int16Array {
 }
 
 function encodeMp3(stereo: StereoPcm): Blob {
-  const encoder = new Mp3Encoder(2, stereo.sampleRate, 192);
-  const left = toInt16(stereo.left);
-  const right = toInt16(stereo.right);
+  // Ekspor selalu 44,1 kHz; sumber dengan laju lain (mis. 48 kHz) di-resample
+  // lebih dulu supaya header MP3 dan isinya sama-sama 44,1 kHz.
+  const left = toInt16(resampleLinear(stereo.left, stereo.sampleRate, MP3_SAMPLE_RATE));
+  const right = toInt16(resampleLinear(stereo.right, stereo.sampleRate, MP3_SAMPLE_RATE));
+  // lamejs menulis CBR pada bitrate yang diminta, jadi 320 kbps di sini tetap
+  // konstan untuk seluruh berkas.
+  const encoder = new Mp3Encoder(MP3_CHANNELS, MP3_SAMPLE_RATE, MP3_BITRATE_KBPS);
   const block = 1152 * 16;
   const parts: BlobPart[] = [];
 

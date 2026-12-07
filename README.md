@@ -61,7 +61,7 @@ Kalau model belum ada dan unduhannya gagal (mis. tanpa internet), aplikasi otoma
 pemisahan cepat tanpa model: isi samping pada level penuh, ditambah bass (low-pass 110 Hz, Butterworth
 orde-4) dan drum yang dipulihkan dari kanal tengah. Jalur cadangan itu punya batasan bawaan — instrumen
 harmonik yang di-pan tepat di tengah tidak bisa dibedakan dari vokal, jadi tidak ikut muncul. Hasilnya dirender kembali menjadi **MP4** (video asli + audio karaoke stereo,
-H.264/AAC) bila sumbernya video, atau **MP3 192 kbps stereo** bila sumbernya audio.
+H.264/AAC) bila sumbernya video, atau **MP3 CBR 320 kbps, 44,1 kHz, stereo** bila sumbernya audio.
 Pratinjau memutar hasil stereo sebelum diekspor; tombol per trek memutar masing-masing kanal terpisah.
 
 Jalur model bekerja untuk berkas stereo maupun mono (model menerima campuran apa adanya). Jalur cadangan
@@ -139,7 +139,8 @@ electron-builder.yml    konfigurasi installer NSIS
   **Pemantauan Keluarga** (`FamilyMonitorCard`, `src/lib/family.ts`) dan seluruh
   referensinya dari salinan renderer, lalu berhenti bila masih ada sisa — jadi build
   Windows tidak pernah memuat UI pemantauan itu.
-- Pengodean MP3 memakai `@breezystack/lamejs` (port LAME dalam JavaScript).
+- Pengodean MP3 memakai `@breezystack/lamejs` (port LAME dalam JavaScript), dengan pengaturan
+  ekspor CBR 320 kbps, 44,1 kHz, dua kanal (stereo).
 - Verifikasi saat ini: `npm run typecheck` dan `npm run build` lolos untuk renderer + main
   process. Installer dan GUI belum dijalankan di mesin Windows sungguhan, jadi uji
   pasang/ekspor di Windows masih perlu.
