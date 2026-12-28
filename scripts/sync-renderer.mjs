@@ -15,7 +15,11 @@
 import { cp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { patchAudioExport } from './patch-audio-export.mjs';
+import {
+  AUDIO_EXPORT_FORBIDDEN,
+  AUDIO_EXPORT_REQUIRED,
+  patchAudioExport,
+} from './patch-audio-export.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const source = path.resolve(
@@ -96,9 +100,11 @@ async function stripFamilyMonitoring() {
 }
 
 /**
- * Mode Audio mengekspor MP3 (CBR 320 kbps, 44,1 kHz, stereo), bukan WAV.
- * Encoder-nya ada di `overrides/audio-mp3.ts`; di sini hanya pemanggilannya
- * yang dialihkan agar komponen AudioEditor tidak perlu diduplikasi.
+ * Mode Audio menawarkan pilihan format ekspor: MP3 (CBR 320 kbps, 44,1 kHz,
+ * stereo) atau WAV lossless. Encoder MP3 ada di `overrides/audio-mp3.ts`,
+ * sedangkan WAV tetap memakai `encodeWav` asli dari renderer bersama
+ * (`src/lib/audio.ts`). Di sini hanya pemilih format dan pemanggilannya yang
+ * ditambahkan ke `AudioEditor.tsx`, jadi komponennya tidak diduplikasi.
  */
 async function applyAudioExportPatch() {
   const target = path.join(root, 'src', 'components', 'AudioEditor.tsx');
@@ -106,22 +112,18 @@ async function applyAudioExportPatch() {
   const patched = patchAudioExport(source);
   if (patched !== source) await writeFile(target, patched, 'utf8');
 
-  const leftovers = [
-    'encodeWav',
-    '.wav',
-    '(WAV)',
-    'Ekspor WAV',
-    'Menyusun berkas WAV',
-    'diekspor sebagai WAV',
-  ].filter((marker) => patched.includes(marker));
-  if (leftovers.length > 0) {
+  const missing = AUDIO_EXPORT_REQUIRED.filter((marker) => !patched.includes(marker));
+  const leftovers = AUDIO_EXPORT_FORBIDDEN.filter((marker) => patched.includes(marker));
+  if (missing.length > 0 || leftovers.length > 0) {
     console.error(
-      `Ekspor audio masih memakai ${leftovers.join(', ')} di src/components/AudioEditor.tsx.\n` +
+      `Tambalan ekspor audio belum lengkap di src/components/AudioEditor.tsx.\n` +
+        `  Kurang: ${missing.join(', ') || '-'}\n` +
+        `  Sisa: ${leftovers.join(', ') || '-'}\n` +
         'Perbarui scripts/patch-audio-export.mjs sebelum build.',
     );
     process.exit(1);
   }
-  return 'src/lib/audio-mp3.ts';
+  return 'pemilih MP3/WAV + src/lib/audio-mp3.ts';
 }
 
 if (!(await exists(path.join(source, 'src', 'App.tsx')))) {
@@ -154,4 +156,6 @@ const files = await countFiles(path.join(root, 'src'));
 console.log(`Renderer disinkronkan dari ${source} (${files} berkas di src/).`);
 console.log(`Override Windows: ${OVERRIDES.map(([, to]) => to).join(', ')}`);
 console.log(`Pemantauan keluarga dibuang: ${removedFamily.join(', ')}`);
-console.log(`Ekspor Audio: MP3 CBR 320 kbps · 44,1 kHz · stereo (${patchedAudio})`);
+console.log(
+  `Ekspor Audio: pilih MP3 CBR 320 kbps · 44,1 kHz · stereo atau WAV lossless (${patchedAudio})`,
+);

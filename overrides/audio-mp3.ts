@@ -7,9 +7,12 @@ import { Mp3Encoder } from '@breezystack/lamejs';
  * ke dua kanal, dan sumber dengan laju sampel lain (mis. 48 kHz) di-resample
  * lebih dulu supaya header MP3 dan isinya sama-sama 44,1 kHz.
  *
- * Modul ini ditimpa ke `src/lib/audio-mp3.ts` oleh `scripts/sync-renderer.mjs`,
- * karena renderer bersama tetap memakai `encodeWav` untuk pemakaian lain.
+ * Modul ini ditimpa ke `src/lib/audio-mp3.ts` oleh `scripts/sync-renderer.mjs`.
+ * Renderer bersama tetap memakai `encodeWav` untuk pilihan WAV lossless.
  */
+
+/** Format ekspor mode Audio yang bisa dipilih di panel ekspor. */
+export type AudioExportFormat = 'mp3' | 'wav';
 
 export const MP3_BITRATE_KBPS = 320;
 export const MP3_SAMPLE_RATE = 44_100;
