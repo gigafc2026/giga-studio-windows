@@ -250,11 +250,13 @@ export const VIDEO_EDITOR_REQUIRED = [
   "from './VideoTimeline'",
   'overlayAudioRef',
   'overlayClipDuration(active)',
+  'overlayGainAt(active',
   'audioOverlay: overlay',
   '<VideoTimeline',
 ];
 
 export const VIDEO_EDITOR_FORBIDDEN = [
+  'active.volume / 100',
   'audio: audioSettings,\n        onProgress: setExportProgress',
   '    includeAudio,\n    audioSettings,\n  ]);',
 ];
@@ -274,7 +276,12 @@ export function patchVideoEditor(source) {
     EDITOR_FILE,
     /import \{ canUseWebCodecs, exportVideo \} from '\.\.\/lib\/video';/,
     `import { canUseWebCodecs, exportVideo } from '../lib/video';
-import { clampOverlay, overlayClipDuration, type AudioOverlay } from '../lib/video-overlay';`,
+import {
+  clampOverlay,
+  overlayClipDuration,
+  overlayGainAt,
+  type AudioOverlay,
+} from '../lib/video-overlay';`,
     'impor ../lib/video',
   );
   out = replaceOnce(
@@ -335,7 +342,7 @@ import { VideoTimeline } from './VideoTimeline';`,
     const position = (video ? video.currentTime : currentTime) - trim.start;
     const startAt = active.offset;
     const endAt = startAt + overlayClipDuration(active);
-    audio.volume = Math.max(0, Math.min(1, active.volume / 100));
+    audio.volume = Math.max(0, Math.min(1, overlayGainAt(active, position - startAt)));
     if (position < startAt || position >= endAt) {
       audio.pause();
       return;

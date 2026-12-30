@@ -46,7 +46,10 @@ downscale memakai interpolasi kualitas tinggi.
 **Timeline multitrack (audio overlay / dubbing)** — di bawah transport ada timeline dua jalur:
 klip video di jalur atas dan berkas audio **MP3/WAV** di jalur bawah. Kedua klip bisa digeser
 (seret klip atau pakai slider posisi) dan dipotong (tarik ujung klip atau slider potong
-awal/akhir); audio tambahan punya volume sendiri 0–200%. Pratinjau memutar keduanya bersamaan,
+awal/akhir); audio tambahan punya volume sendiri 0–200% dan **Keyframe Volume** untuk mengatur
+volume sepanjang klip: klik grafik untuk menambah titik, tarik titik untuk mengubah waktu/volume,
+atau pakai slider **Fade out di akhir audio** yang membentuk keyframe 100% → 0% di ujung klip.
+Pratinjau memutar keduanya bersamaan,
 dan hasil ekspor MP4 sudah berisi video dengan audio tercampur: audio asli (volume + fade) +
 audio tambahan pada posisinya, atau **hanya** audio tambahan bila “Sertakan audio asli”
 dimatikan. Klip audio dibatasi agar tidak melewati durasi klip video.
@@ -138,8 +141,8 @@ electron/preload.cjs    contextBridge: saveFile, revealFile, readFile, appInfo, 
 overrides/save.ts       ekspor: dialog native (Electron) → share sheet (Android) → unduhan (web)
 overrides/electron.d.ts tipe window.giga
 overrides/audio-mp3.ts  encoder MP3 mode Audio (CBR 320 kbps · 44,1 kHz · stereo) + tipe format ekspor
-overrides/video-overlay.ts  model audio tambahan + pencampur PCM (audio asli + overlay) untuk ekspor video
-overrides/VideoTimeline.tsx  komponen timeline dua jalur (video di atas, audio MP3/WAV di bawah)
+overrides/video-overlay.ts  model audio tambahan + keyframe volume/fade out + pencampur PCM untuk ekspor video
+overrides/VideoTimeline.tsx  komponen timeline dua jalur + editor Keyframe Volume (video di atas, audio di bawah)
 scripts/sync-renderer.mjs  salin renderer dari giga-studio-android
 scripts/patch-audio-export.mjs  tambahkan pilihan format MP3/WAV ke AudioEditor saat sync
 scripts/patch-video-timeline.mjs  tambahkan timeline/overlay ke video.ts & VideoEditor.tsx saat sync

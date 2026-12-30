@@ -8,12 +8,20 @@ import { decodeAudioFile } from '../lib/audio';
 import {
   OVERLAY_ACCEPT,
   OVERLAY_MAX_BYTES,
+  OVERLAY_MAX_KEYFRAMES,
   OVERLAY_MIN_CLIP,
+  addVolumeKeyframe,
   clampOverlay,
   createOverlay,
+  normalizeKeyframes,
   overlayClipDuration,
+  overlayEnvelope,
+  overlayFadeOutLength,
+  removeVolumeKeyframe,
   resizeOverlayLeft,
   resizeOverlayRight,
+  setOverlayFadeOut,
+  updateVolumeKeyframe,
   type AudioOverlay,
 } from '../lib/video-overlay';
 import { Badge, Button, Noted, Slider, cn } from './ui';
@@ -71,9 +79,11 @@ export function VideoTimeline({
 }: VideoTimelineProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const lanesRef = useRef<HTMLDivElement>(null);
+  const envelopeRef = useRef<HTMLDivElement>(null);
   const [dragKind, setDragKind] = useState<DragKind | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [selectedKeyframeId, setSelectedKeyframeId] = useState<string | null>(null);
 
   const total = Math.max(0.1, videoDuration);
   const clipDuration = Math.max(0, clipEnd - clipStart);
@@ -87,6 +97,31 @@ export function VideoTimeline({
   const videoWidth = Math.max(0.5, percent(clipDuration));
   const audioLeft = overlay ? percent(clipStart + overlay.offset) : 0;
   const audioWidth = overlay ? Math.max(0.5, percent(overlayLength)) : 0;
+
+  const keyframes = overlay ? normalizeKeyframes(overlay.volumeKeyframes, overlayLength) : [];
+  const selectedKeyframe = selectedKeyframeId
+    ? (keyframes.find((keyframe) => keyframe.id === selectedKeyframeId) ?? null)
+    : null;
+  const selectedKeyframeIndex = selectedKeyframe
+    ? keyframes.findIndex((keyframe) => keyframe.id === selectedKeyframe.id)
+    : -1;
+  const fadeOutLength = overlay ? overlayFadeOutLength(overlay) : 0;
+  const fadeOutValue = Math.round(fadeOutLength * 10) / 10;
+  const keyframeY = (volume: number) => 100 - (clamp(volume, 0, 200) / 200) * 100;
+  const envelopePoints = (() => {
+    if (!overlay || overlayLength <= 0) return '';
+    const points: [number, number][] = [];
+    if (keyframes.length === 0) {
+      points.push([0, keyframeY(100)], [100, keyframeY(100)]);
+    } else {
+      points.push([0, keyframeY(keyframes[0].volume)]);
+      for (const keyframe of keyframes) {
+        points.push([(keyframe.time / overlayLength) * 100, keyframeY(keyframe.volume)]);
+      }
+      points.push([100, keyframeY(keyframes[keyframes.length - 1].volume)]);
+    }
+    return points.map(([x, y]) => `${x.toFixed(2)},${y.toFixed(2)}`).join(' ');
+  })();
 
   function beginDrag(kind: DragKind, event: ReactPointerEvent<HTMLElement>) {
     event.preventDefault();
@@ -195,6 +230,67 @@ export function VideoTimeline({
     } finally {
       setBusy(false);
     }
+  }
+
+  function envelopePoint(event: { clientX: number; clientY: number }) {
+    const element = envelopeRef.current;
+    if (!overlay || overlayLength <= 0 || !element) return null;
+    const rect = element.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const ratioX = clamp((event.clientX - rect.left) / rect.width, 0, 1);
+    const ratioY = clamp((event.clientY - rect.top) / rect.height, 0, 1);
+    return {
+      time: Math.round(ratioX * overlayLength * 20) / 20,
+      volume: Math.round((1 - ratioY) * 200),
+    };
+  }
+
+  function selectAddedKeyframe(next: AudioOverlay, time: number) {
+    const limit = overlayClipDuration(next);
+    const added = (next.volumeKeyframes ?? []).find(
+      (keyframe) => Math.abs(keyframe.time - clamp(time, 0, limit)) <= 0.021,
+    );
+    setSelectedKeyframeId(added ? added.id : null);
+  }
+
+  function handleAddKeyframeAtPlayhead() {
+    if (!overlay) return;
+    const position = clamp(currentTime - clipStart - overlay.offset, 0, overlayLength);
+    const at = Math.round(position * 20) / 20;
+    const volume = Math.round(overlayEnvelope(overlay).percentAt(at));
+    const next = addVolumeKeyframe(overlay, at, volume, timeline);
+    onOverlayChange(next);
+    selectAddedKeyframe(next, at);
+  }
+
+  function handleEnvelopeClick(event: ReactMouseEvent<HTMLDivElement>) {
+    if (!overlay) return;
+    const point = envelopePoint(event);
+    if (!point) return;
+    const next = addVolumeKeyframe(overlay, point.time, point.volume, timeline);
+    onOverlayChange(next);
+    selectAddedKeyframe(next, point.time);
+  }
+
+  function beginKeyframeDrag(id: string, event: ReactPointerEvent<HTMLElement>) {
+    event.preventDefault();
+    event.stopPropagation();
+    const base = overlay;
+    if (!base) return;
+    setSelectedKeyframeId(id);
+    const onMove = (moveEvent: PointerEvent) => {
+      const point = envelopePoint(moveEvent);
+      if (!point) return;
+      onOverlayChange(updateVolumeKeyframe(base, id, point, timeline));
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   }
 
   return (
@@ -442,6 +538,196 @@ export function VideoTimeline({
             onChange={(value) => onOverlayChange({ ...overlay, volume: value })}
             hint="0% hening · 100% asli · 200% (+6 dB)"
           />
+
+          <div className="space-y-2.5 border-t border-white/8 pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <p className="text-[12px] font-medium text-slate-200">Keyframe Volume</p>
+                {keyframes.length > 0 ? (
+                  <Badge tone="mint">{keyframes.length} titik</Badge>
+                ) : null}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={keyframes.length >= OVERLAY_MAX_KEYFRAMES}
+                  onClick={handleAddKeyframeAtPlayhead}
+                >
+                  Tambah titik
+                </Button>
+                {keyframes.length > 0 ? (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      onOverlayChange(clampOverlay({ ...overlay, volumeKeyframes: [] }, timeline));
+                      setSelectedKeyframeId(null);
+                    }}
+                  >
+                    Hapus semua
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+            <p className="text-[11px] leading-snug text-slate-500">
+              Atur volume sepanjang klip dengan titik keyframe. Klik grafik untuk menambah titik,
+              tarik titik untuk mengubah waktu atau volumenya. Garis turun ke 0% di ujung klip
+              membentuk fade out.
+            </p>
+
+            <div
+              ref={envelopeRef}
+              role="application"
+              aria-label="Grafik keyframe volume audio"
+              onClick={handleEnvelopeClick}
+              className="relative h-28 cursor-crosshair touch-none overflow-hidden rounded-lg border border-white/8 bg-slate-950/60"
+            >
+              <span className="pointer-events-none absolute top-1 left-1.5 text-[9px] text-slate-600 tabular-nums">
+                200%
+              </span>
+              <span className="pointer-events-none absolute bottom-1 left-1.5 text-[9px] text-slate-600 tabular-nums">
+                0%
+              </span>
+              <svg
+                className="pointer-events-none absolute inset-0 h-full w-full"
+                viewBox="0 0 100 100"
+                preserveAspectRatio="none"
+              >
+                <line
+                  x1="0"
+                  y1="25"
+                  x2="100"
+                  y2="25"
+                  stroke="rgba(148,163,184,0.16)"
+                  strokeWidth="1"
+                  vectorEffect="non-scaling-stroke"
+                  strokeDasharray="3 3"
+                />
+                <line
+                  x1="0"
+                  y1="50"
+                  x2="100"
+                  y2="50"
+                  stroke="rgba(148,163,184,0.24)"
+                  strokeWidth="1"
+                  vectorEffect="non-scaling-stroke"
+                  strokeDasharray="3 3"
+                />
+                <line
+                  x1="0"
+                  y1="75"
+                  x2="100"
+                  y2="75"
+                  stroke="rgba(148,163,184,0.16)"
+                  strokeWidth="1"
+                  vectorEffect="non-scaling-stroke"
+                  strokeDasharray="3 3"
+                />
+                <polyline
+                  points={envelopePoints}
+                  fill="none"
+                  stroke="rgb(52 211 153)"
+                  strokeWidth="1.75"
+                  vectorEffect="non-scaling-stroke"
+                  strokeLinejoin="round"
+                />
+              </svg>
+              {keyframes.map((keyframe, index) => (
+                <button
+                  key={keyframe.id}
+                  type="button"
+                  aria-label={`Keyframe ${index + 1}: volume ${Math.round(keyframe.volume)}% di ${clock(keyframe.time)}`}
+                  title={`${Math.round(keyframe.volume)}% · ${clock(keyframe.time)}`}
+                  onPointerDown={(event) => beginKeyframeDrag(keyframe.id, event)}
+                  onClick={(event) => event.stopPropagation()}
+                  className={cn(
+                    'absolute z-10 grid h-6 w-6 -translate-x-1/2 -translate-y-1/2 touch-none place-items-center rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-300',
+                    selectedKeyframe?.id === keyframe.id ? 'cursor-grabbing' : 'cursor-grab',
+                  )}
+                  style={{
+                    left: `${(keyframe.time / overlayLength) * 100}%`,
+                    top: `${keyframeY(keyframe.volume)}%`,
+                  }}
+                >
+                  <span
+                    className={cn(
+                      'block h-3 w-3 rounded-full border-2 shadow-[0_0_8px_rgba(52,211,153,0.75)] transition-transform',
+                      selectedKeyframe?.id === keyframe.id
+                        ? 'scale-125 border-white bg-emerald-300'
+                        : 'border-emerald-200 bg-emerald-400',
+                    )}
+                  />
+                </button>
+              ))}
+            </div>
+
+            <Slider
+              label="Fade out di akhir audio"
+              min={0}
+              max={Math.max(0.1, overlayLength)}
+              step={0.1}
+              defaultValue={0}
+              value={Math.min(fadeOutValue, Math.max(0.1, overlayLength))}
+              suffix=" s"
+              onChange={(value) => onOverlayChange(setOverlayFadeOut(overlay, value, timeline))}
+              hint="Buat fade out ke 0% di ujung audio. Keyframe yang terbentuk bisa diatur ulang di grafik."
+            />
+
+            {selectedKeyframe ? (
+              <div className="space-y-2.5 rounded-lg border border-emerald-400/25 bg-emerald-400/5 p-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium text-emerald-200">
+                    Titik {selectedKeyframeIndex + 1} dari {keyframes.length}
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    icon={<CloseIcon className="h-3.5 w-3.5" />}
+                    onClick={() => {
+                      onOverlayChange(removeVolumeKeyframe(overlay, selectedKeyframe.id, timeline));
+                      setSelectedKeyframeId(null);
+                    }}
+                  >
+                    Hapus titik
+                  </Button>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Slider
+                    label="Waktu keyframe"
+                    min={0}
+                    max={overlayLength}
+                    step={0.05}
+                    value={clamp(selectedKeyframe.time, 0, overlayLength)}
+                    suffix=" s"
+                    onChange={(value) =>
+                      onOverlayChange(
+                        updateVolumeKeyframe(overlay, selectedKeyframe.id, { time: value }, timeline),
+                      )
+                    }
+                  />
+                  <Slider
+                    label="Volume keyframe"
+                    min={0}
+                    max={200}
+                    step={1}
+                    value={Math.round(selectedKeyframe.volume)}
+                    suffix="%"
+                    onChange={(value) =>
+                      onOverlayChange(
+                        updateVolumeKeyframe(overlay, selectedKeyframe.id, { volume: value }, timeline),
+                      )
+                    }
+                    hint="0% hening · 100% penuh · 200% (+6 dB)"
+                  />
+                </div>
+              </div>
+            ) : (
+              <p className="text-[11px] text-slate-500">
+                Klik salah satu titik pada grafik untuk memilih dan mengatur waktu atau volumenya.
+              </p>
+            )}
+          </div>
         </div>
       ) : null}
 
