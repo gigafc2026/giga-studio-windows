@@ -28,6 +28,14 @@ import {
   patchVideoEditor,
   patchVideoExport,
 } from './patch-video-timeline.mjs';
+import {
+  EDITOR_QUALITY_FORBIDDEN,
+  EDITOR_QUALITY_REQUIRED,
+  VIDEO_QUALITY_FORBIDDEN,
+  VIDEO_QUALITY_REQUIRED,
+  patchVideoQualityEditor,
+  patchVideoQualityExport,
+} from './patch-video-quality.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const source = path.resolve(
@@ -178,6 +186,50 @@ async function applyVideoTimelinePatch() {
   return 'video.ts + VideoEditor.tsx + VideoTimeline.tsx';
 }
 
+/**
+ * Menaikkan kualitas ekspor video: bitrate H.264 lebih tinggi, default resolusi
+ * asli/30 fps, preset yang benar untuk video vertikal, 60 fps, dan cut-out AI
+ * beresolusi lebih tinggi. Diterapkan setelah tambalan timeline.
+ */
+async function applyVideoQualityPatch() {
+  const targets = [
+    {
+      file: 'src/lib/video.ts',
+      patch: patchVideoQualityExport,
+      required: VIDEO_QUALITY_REQUIRED,
+      forbidden: VIDEO_QUALITY_FORBIDDEN,
+      label: 'ekspor',
+    },
+    {
+      file: 'src/components/VideoEditor.tsx',
+      patch: patchVideoQualityEditor,
+      required: EDITOR_QUALITY_REQUIRED,
+      forbidden: EDITOR_QUALITY_FORBIDDEN,
+      label: 'editor',
+    },
+  ];
+
+  for (const target of targets) {
+    const full = path.join(root, target.file);
+    const source = await readFile(full, 'utf8');
+    const patched = target.patch(source);
+    if (patched !== source) await writeFile(full, patched, 'utf8');
+
+    const missing = target.required.filter((marker) => !patched.includes(marker));
+    const leftovers = target.forbidden.filter((marker) => patched.includes(marker));
+    if (missing.length > 0 || leftovers.length > 0) {
+      console.error(
+        `Tambalan kualitas video (${target.label}) belum lengkap di ${target.file}.\n` +
+          `  Kurang: ${missing.join(', ') || '-'}\n` +
+          `  Sisa: ${leftovers.join(', ') || '-'}\n` +
+          'Perbarui scripts/patch-video-quality.mjs sebelum build.',
+      );
+      process.exit(1);
+    }
+  }
+  return 'bitrate 0,22 bpp + resolusi asli/30 fps + 60 fps + cut-out AI 1080 px';
+}
+
 if (!(await exists(path.join(source, 'src', 'App.tsx')))) {
   console.error(
     `Renderer tidak ditemukan di ${source}.\n` +
@@ -204,6 +256,7 @@ for (const [from, to] of OVERRIDES) {
 const removedFamily = await stripFamilyMonitoring();
 const patchedAudio = await applyAudioExportPatch();
 const patchedTimeline = await applyVideoTimelinePatch();
+const patchedQuality = await applyVideoQualityPatch();
 
 const files = await countFiles(path.join(root, 'src'));
 console.log(`Renderer disinkronkan dari ${source} (${files} berkas di src/).`);
@@ -215,3 +268,4 @@ console.log(
 console.log(
   `Timeline Video: klip video (jalur atas) + audio MP3/WAV (jalur bawah), geser/potong lalu ekspor tergabung (${patchedTimeline})`,
 );
+console.log(`Kualitas Video: ${patchedQuality}`);

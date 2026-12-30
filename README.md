@@ -36,8 +36,11 @@ rotasi/flip/rasio 1:1 · 4:5 · 16:9 · 9:16, undo/redo, bandingkan, ekspor PNG/
 
 **Mode Video** — trim, rasio bingkai, ganti latar AI per frame (Cepat/Detail) dengan estimasi
 waktu, volume 0–200% + fade in/out, sertakan/tanpa audio asli, 480p/720p/1080p/Asli,
-15/24/30 fps, ekspor H.264 MP4 via WebCodecs + mp4-muxer dengan fallback WebM, progress dan
-pembatalan, Spasi dan ← → untuk navigasi frame.
+15/24/30/60 fps, ekspor H.264 MP4 via WebCodecs + mp4-muxer dengan fallback WebM, progress dan
+pembatalan, Spasi dan ← → untuk navigasi frame. Kualitas ekspor: bitrate video 0,22 bit/piksel
+(maks 60 Mbps), audio AAC 192 kbps, default **Asli** (hingga 4K) dan 30 fps, preset 480p/720p/
+1080p membatasi sisi pendek (video vertikal tetap 1080×1920), dan downscale memakai interpolasi
+kualitas tinggi.
 
 **Timeline multitrack (audio overlay / dubbing)** — di bawah transport ada timeline dua jalur:
 klip video di jalur atas dan berkas audio **MP3/WAV** di jalur bawah. Kedua klip bisa digeser
@@ -139,6 +142,7 @@ overrides/VideoTimeline.tsx  komponen timeline dua jalur (video di atas, audio M
 scripts/sync-renderer.mjs  salin renderer dari giga-studio-android
 scripts/patch-audio-export.mjs  tambahkan pilihan format MP3/WAV ke AudioEditor saat sync
 scripts/patch-video-timeline.mjs  tambahkan timeline/overlay ke video.ts & VideoEditor.tsx saat sync
+scripts/patch-video-quality.mjs   naikkan bitrate, default resolusi asli/30 fps, 60 fps, cut-out AI 1080 px saat sync
 scripts/test-karaoke-separation.mjs  uji objektif pemisahan vokal/instrumen (npm run test:karaoke)
 src/                    hasil sync (tidak di-commit)
 karaoke/                jendela Karaoke Maker: halaman + pemisahan + ekspor MP3/MP4
@@ -175,6 +179,10 @@ electron-builder.yml    konfigurasi installer NSIS
   `scripts/patch-video-timeline.mjs` menambahkan opsi `audioOverlay`, pencampuran trek di kedua
   jalur ekspor (WebCodecs dan MediaRecorder), serta panel `VideoTimeline`. Bila pola renderer
   berubah, sync berhenti dengan pesan jelas.
+- Kualitas ekspor video ditambal oleh `scripts/patch-video-quality.mjs` setelah tambalan timeline:
+  bitrate H.264/VP9 0,22 bit/piksel (maks 60 Mbps), profil/level AVC mengikuti resolusi × fps,
+  `imageSmoothingQuality = 'high'`, audio AAC 192 kbps, cut-out AI hingga 1080 px, default
+  resolusi **Asli** + 30 fps, preset membatasi sisi pendek, dan pilihan 60 fps.
 - Verifikasi saat ini: `npm run typecheck` dan `npm run build` lolos untuk renderer + main
   process. Installer, GUI, dan pemutaran/ekspor timeline di Electron belum dijalankan di mesin
   Windows sungguhan, jadi uji pasang, pratinjau, dan ekspor di Windows masih perlu.
