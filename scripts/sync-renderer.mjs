@@ -20,6 +20,14 @@ import {
   AUDIO_EXPORT_REQUIRED,
   patchAudioExport,
 } from './patch-audio-export.mjs';
+import {
+  VIDEO_EDITOR_FORBIDDEN,
+  VIDEO_EDITOR_REQUIRED,
+  VIDEO_EXPORT_FORBIDDEN,
+  VIDEO_EXPORT_REQUIRED,
+  patchVideoEditor,
+  patchVideoExport,
+} from './patch-video-timeline.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const source = path.resolve(
@@ -31,6 +39,8 @@ const OVERRIDES = [
   ['overrides/save.ts', 'src/lib/save.ts'],
   ['overrides/electron.d.ts', 'src/electron.d.ts'],
   ['overrides/audio-mp3.ts', 'src/lib/audio-mp3.ts'],
+  ['overrides/video-overlay.ts', 'src/lib/video-overlay.ts'],
+  ['overrides/VideoTimeline.tsx', 'src/components/VideoTimeline.tsx'],
 ];
 
 /**
@@ -126,6 +136,48 @@ async function applyAudioExportPatch() {
   return 'pemilih MP3/WAV + src/lib/audio-mp3.ts';
 }
 
+/**
+ * Mode Video mendapat timeline dua jalur: klip video di jalur atas, audio
+ * MP3/WAV di jalur bawah. `video.ts` dan `VideoEditor.tsx` ditambal di sini;
+ * komponen timeline dan pencampur PCM ada di `overrides/`.
+ */
+async function applyVideoTimelinePatch() {
+  const targets = [
+    {
+      file: 'src/lib/video.ts',
+      patch: patchVideoExport,
+      required: VIDEO_EXPORT_REQUIRED,
+      forbidden: VIDEO_EXPORT_FORBIDDEN,
+    },
+    {
+      file: 'src/components/VideoEditor.tsx',
+      patch: patchVideoEditor,
+      required: VIDEO_EDITOR_REQUIRED,
+      forbidden: VIDEO_EDITOR_FORBIDDEN,
+    },
+  ];
+
+  for (const target of targets) {
+    const full = path.join(root, target.file);
+    const source = await readFile(full, 'utf8');
+    const patched = target.patch(source);
+    if (patched !== source) await writeFile(full, patched, 'utf8');
+
+    const missing = target.required.filter((marker) => !patched.includes(marker));
+    const leftovers = target.forbidden.filter((marker) => patched.includes(marker));
+    if (missing.length > 0 || leftovers.length > 0) {
+      console.error(
+        `Tambalan timeline video belum lengkap di ${target.file}.\n` +
+          `  Kurang: ${missing.join(', ') || '-'}\n` +
+          `  Sisa: ${leftovers.join(', ') || '-'}\n` +
+          'Perbarui scripts/patch-video-timeline.mjs sebelum build.',
+      );
+      process.exit(1);
+    }
+  }
+  return 'video.ts + VideoEditor.tsx + VideoTimeline.tsx';
+}
+
 if (!(await exists(path.join(source, 'src', 'App.tsx')))) {
   console.error(
     `Renderer tidak ditemukan di ${source}.\n` +
@@ -151,6 +203,7 @@ for (const [from, to] of OVERRIDES) {
 
 const removedFamily = await stripFamilyMonitoring();
 const patchedAudio = await applyAudioExportPatch();
+const patchedTimeline = await applyVideoTimelinePatch();
 
 const files = await countFiles(path.join(root, 'src'));
 console.log(`Renderer disinkronkan dari ${source} (${files} berkas di src/).`);
@@ -158,4 +211,7 @@ console.log(`Override Windows: ${OVERRIDES.map(([, to]) => to).join(', ')}`);
 console.log(`Pemantauan keluarga dibuang: ${removedFamily.join(', ')}`);
 console.log(
   `Ekspor Audio: pilih MP3 CBR 320 kbps · 44,1 kHz · stereo atau WAV lossless (${patchedAudio})`,
+);
+console.log(
+  `Timeline Video: klip video (jalur atas) + audio MP3/WAV (jalur bawah), geser/potong lalu ekspor tergabung (${patchedTimeline})`,
 );
