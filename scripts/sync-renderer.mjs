@@ -187,9 +187,10 @@ async function applyVideoTimelinePatch() {
 }
 
 /**
- * Menaikkan kualitas ekspor video: bitrate H.264 lebih tinggi, default resolusi
- * asli/30 fps, preset yang benar untuk video vertikal, 60 fps, dan cut-out AI
- * beresolusi lebih tinggi. Diterapkan setelah tambalan timeline.
+ * Menaikkan kualitas ekspor video: bitrate H.264 0,3 bpp dengan batas bawah bitrate
+ * sumber, fps mengikuti sumber, default resolusi asli, preset yang benar untuk video
+ * vertikal, 60 fps, dan cut-out AI beresolusi lebih tinggi. Diterapkan setelah
+ * tambalan timeline.
  */
 async function applyVideoQualityPatch() {
   const targets = [
@@ -227,7 +228,7 @@ async function applyVideoQualityPatch() {
       process.exit(1);
     }
   }
-  return 'bitrate 0,22 bpp + resolusi asli/30 fps + 60 fps + cut-out AI 1080 px';
+  return 'bitrate 0,3 bpp + minimal bitrate sumber + fps ikut sumber + resolusi asli + cut-out AI 1080 px';
 }
 
 if (!(await exists(path.join(source, 'src', 'App.tsx')))) {
