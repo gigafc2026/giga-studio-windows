@@ -102,6 +102,13 @@ npm run build:karaoke    # hanya jendela Karaoke Maker (karaoke-dist/)
 
 `GIGA_SOURCE=/path/ke/giga-studio-android npm run sync` bila checkout berada di lokasi lain.
 
+Di Windows, klik dua kali `dev.bat` di folder proyek untuk menjalankan `npm run electron:dev`.
+Untuk membuat shortcut **Giga Studio Dev** di Desktop yang mengarah ke folder proyek ini:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\create-dev-shortcut.ps1
+```
+
 Jangan memakai `npm audit fix --force` di repo ini. Audit menandai `zod` di dalam
 `@imgly/background-removal`, dan "perbaikan" yang ditawarkannya adalah **menurunkan** pustaka ke
 1.1.5 — versi yang tidak menerbitkan data package model AI, sehingga build berhenti dengan
